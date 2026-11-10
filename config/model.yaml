@@ -1,0 +1,79 @@
+target: reported_next_day
+positive_class: 1
+
+dataset: data/processed/ml/township_day_dataset.parquet
+feature_list: data/processed/ml/feature_columns.csv
+
+split:
+  method: temporal
+  train_end_year: 2020
+  validation_end_year: 2022
+  test_start_year: 2023
+  test_end_year: 2025
+  expected:
+    train:
+      n_rows: 243960
+      n_positive: 1265
+    validation:
+      n_rows: 32528
+      n_positive: 155
+    test:
+      n_rows: 48792
+      n_positive: 134
+
+class_weight: balanced
+
+baseline:
+  strategy: seasonal_prior  # historical ignition rate by month, training data only
+
+logistic_regression:
+  C: 1.0
+  max_iter: 1000
+  solver: lbfgs
+
+decision_tree:
+  max_depth: 8
+  min_samples_leaf: 50
+  class_weight: balanced
+
+random_forest:
+  n_estimators: 300
+  max_depth: 16
+  min_samples_leaf: 20
+  n_jobs: -1
+  class_weight: balanced
+
+threshold:
+  default: 0.5
+  selection: max_f1
+  selection_split: validation
+
+# Small temporal search: fit on train, select on validation PR-AUC.
+# Do not use row-level CV or the test set. Launch only via --tune.
+tuning:
+  metric: average_precision
+  grids:
+    logistic_regression:
+      C: [0.1, 1.0, 10.0]
+      class_weight: [balanced, null]
+    decision_tree:
+      max_depth: [4, 8, 12]
+      min_samples_leaf: [50, 100, 200]
+      class_weight: [balanced]
+    random_forest:
+      n_estimators: [100, 300]
+      max_depth: [8, 16]
+      min_samples_leaf: [20, 50]
+      class_weight: [balanced]
+
+metrics:
+  threshold_independent:
+    - roc_auc
+    - average_precision
+    - brier
+  threshold_dependent:
+    - precision
+    - recall
+    - f1
+    - accuracy
+    - confusion_matrix

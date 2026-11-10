@@ -1,0 +1,23 @@
+project_name: WildfireWatch
+random_seed: 42
+crs:
+  geographic: EPSG:4326
+  projected: EPSG:3400  # NAD83 / Alberta 10-TM Forest
+
+years:
+  start: 2006
+  end: 2025
+
+fire_season:
+  start_month: 4
+  end_month: 10
+
+paths:
+  raw_wildfire: data/raw/wildfire
+  raw_weather: data/raw/weather/daymet
+  raw_spatial: data/raw/spatial
+  interim: data/interim
+  processed: data/processed
+  models: models/trained
+  model_metadata: models/metadata
+  outputs: outputs

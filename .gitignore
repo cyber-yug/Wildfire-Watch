@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.env
+.pytest_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Data products (keep directory structure)
+data/raw/wildfire/*.csv
+data/raw/wildfire/*.pdf
+data/raw/weather/daymet/**
+!data/raw/weather/daymet/.gitkeep
+data/raw/spatial/*.gpkg
+data/raw/spatial/*.geojson
+data/raw/spatial/*.shp
+data/raw/spatial/*.dbf
+data/raw/spatial/*.shx
+data/raw/spatial/*.prj
+data/raw/spatial/*.csv
+data/interim/*.csv
+data/processed/**
+!data/**/.gitkeep
+
+# Models and outputs
+models/trained/**
+models/metadata/**
+outputs/**
+!models/**/.gitkeep
+!outputs/**/.gitkeep
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

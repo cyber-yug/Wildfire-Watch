@@ -1,0 +1,76 @@
+wildfire:
+  filename: fp-historical-wildfire-data-2006-2025.csv
+  encoding: utf-8
+  columns:
+    fire_id: FIRE_NUMBER
+    year: YEAR
+    latitude: LATITUDE
+    longitude: LONGITUDE
+    reported_date: REPORTED_DATE
+    discovered_date: DISCOVERED_DATE
+    start_date: FIRE_START_DATE
+    size: CURRENT_SIZE
+    size_class: SIZE_CLASS
+    cause: GENERAL_CAUSE
+    fire_type: FIRE_TYPE
+  required_columns:
+    - FIRE_NUMBER
+    - YEAR
+    - LATITUDE
+    - LONGITUDE
+    - REPORTED_DATE
+  alberta_bounds:
+    min_lon: -120.1
+    max_lon: -109.8
+    min_lat: 48.9
+    max_lat: 60.1
+
+spatial:
+  townships_gpkg: alberta_townships.gpkg
+  townships_layer: alberta_townships
+  townships_geojson: alberta_townships.geojson
+  centroids_csv: alberta_township_centroids.csv
+  id_column: TRM
+  township_fields:
+    - OBJECTID
+    - TRM
+    - M
+    - RGE
+    - TWP
+    - DESCRIPTOR
+
+spatial_join:
+  nearest_assignment: false
+
+study_area:
+  min_fires: 5
+  top_n_townships: 200
+  finalized: true
+  selected_candidate: train_mf10_rank1_expanded
+  n_townships: 76
+  township_list: data/processed/spatial/final_study_area_townships.csv
+  selection_years: "2006-2020"
+  output_file: study_area_cluster_diagnostics.csv
+
+weather:
+  source: daymet
+  product: Daymet V4 R1
+  doi: 10.3334/ORNLDAAC/2129
+  extraction: nearest_1km_grid_cell
+  not_a_township_average: true
+  variables:
+    - tmin
+    - tmax
+    - prcp
+    - vp
+    - srad
+    - swe
+  year_start: 2006
+  # Latest complete year listed on the NASA Earthdata V4 R1 catalog
+  # (temporal extent 1950-01-01 to 2025-12-31), checked 2026-11-06.
+  # Original Daymet V4 (DOI 10.3334/ORNLDAAC/1840) ended in 2021.
+  year_end: 2025
+  timeout_seconds: 120
+  max_retries: 5
+  backoff_seconds: 1.0
+  request_pause_seconds: 0.5
