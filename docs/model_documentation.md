@@ -1,0 +1,90 @@
+# Model documentation
+
+## Input
+
+Authoritative township-day panel:
+
+`data/processed/ml/township_day_dataset.parquet`
+
+Approved predictors:
+
+`data/processed/ml/feature_columns.csv`
+
+Do not rebuild this panel during training. Identity and leakage columns that
+must never enter `X` include `TRM`, `date`, `year`, `split`, `report_date`,
+`n_reports_next_day`, `week`, and the target `reported_next_day`.
+
+## Splits
+
+| Split | Years | Role |
+| --- | --- | --- |
+| Train | 2006–2020 | Fit estimators, scalers, and seasonal-prior rates |
+| Validation | 2021–2022 | Model selection, hyperparameter search, decision threshold |
+| Test | 2023–2025 | Reserved final evaluation only |
+
+Validated row counts (enforced by `config/model.yaml` `split.expected`):
+
+| Split | Rows | Positives |
+| --- | --- | --- |
+| Train | 243,960 | 1,265 |
+| Validation | 32,528 | 155 |
+| Test | 48,792 | 134 |
+
+The positive rate is about 0.48%. Accuracy is not the primary metric.
+
+## Estimators
+
+Artifacts are stored in `models/trained/<name>.joblib` as
+`{"model": estimator, "features": [...], "random_seed": 42, ...}`.
+
+| Name | Estimator | Notes |
+| --- | --- | --- |
+| baseline | `SeasonalPriorBaseline` | Month-specific positive rates from **training labels only** |
+| logistic_regression | `Pipeline(StandardScaler, LogisticRegression)` | Scaler fitted on train rows inside the pipeline |
+| decision_tree | `DecisionTreeClassifier` | No feature scaling (split-based model) |
+| random_forest | `RandomForestClassifier` | No feature scaling |
+
+`class_weight='balanced'` is the default for the sklearn classifiers. It
+reweights the training loss; **`predict_proba` is not a calibrated
+probability**. Use Brier score and reliability diagrams before any
+frequency-style reading of the scores.
+
+## Thresholds
+
+Threshold-independent metrics: PR-AUC (`average_precision`), ROC-AUC, Brier.
+
+Threshold-dependent metrics (precision, recall, F1, accuracy, confusion
+matrix) are reported at:
+
+1. `0.50`
+2. A **validation-selected** cutoff that maximises F1 on 2021–2022 labels
+
+The cutoff is never optimised on the test set.
+
+## Hyperparameter search (prepared, not required)
+
+`scripts/08_train_models.py --tune` fits each grid point on train and selects
+by validation average precision. The grids in `config/model.yaml` are small
+(6 logistic, 9 tree, 8 forest points). There is no row-level shuffle split.
+Do not pass the test frame into `select_hyperparameters`.
+
+## Commands
+
+```bash
+python scripts/08_train_models.py --overwrite
+python scripts/09_evaluate_models.py
+python scripts/09_evaluate_models.py --evaluate-test
+```
+
+Default evaluation writes validation-focused artifacts only. `--evaluate-test`
+adds a separate test scoring stage after model and threshold selection.
+
+## Artifact locations
+
+| Path | Contents |
+| --- | --- |
+| `models/trained/` | Fitted joblib estimators |
+| `models/metadata/` | Feature list, config snapshot, seed, selected hyperparameters |
+| `outputs/metrics/` | Independent/dependent metric CSVs and `validation_report.md` |
+| `outputs/tables/` | Copies of metric tables |
+| `outputs/predictions/` | Township-day predicted probabilities (no test file unless opted in) |
