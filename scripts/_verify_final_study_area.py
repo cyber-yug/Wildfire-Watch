@@ -75,15 +75,15 @@ def main() -> None:
         raise SystemExit("Unmatched records were assigned into the approved region.")
 
     train_summary = train_period_fire_summary(assigned)
-    # Recover roles from the original expansion definition, then align to the frozen 76.
+    # Work out each township's role from the original expansion and line it up with the final 76.
     comparison = pd.read_csv(
         resolve_path(project_config()["paths"]["outputs"])
         / "tables"
         / "study_area_candidate_comparison.csv"
     )
-    # Rebuild activity core: townships in the frozen set with >=10 train fires
-    # is not identical to the mf10 activity core; use expand_cluster from the
-    # comparison activity count by reconstructing from train_summary on the set.
+    # Rebuild the activity core from the townships in the final list that have
+    # >= 10 training fires, then expand it again. This core can differ slightly
+    # from the original mf10 core, so any differences are reported below.
     core_ids = [
         trm
         for trm in approved
@@ -91,11 +91,11 @@ def main() -> None:
     ]
     expanded = expand_cluster(townships, core_ids)
     expanded_ids = set(expanded["TRM"].astype(str))
-    # Frozen list is the source of truth; report any expansion drift.
+    # The saved 76-township list is what counts; just report any differences.
     expansion_only = sorted(expanded_ids - approved_set)
     list_only = sorted(approved_set - expanded_ids)
 
-    # Assign roles from expansion where possible.
+    # Take the role from the expansion where we have one.
     role_map = expanded.set_index("TRM")["role"].to_dict() if "role" in expanded.columns else {}
     region = region.copy()
     region["role"] = region["TRM"].astype(str).map(lambda trm: role_map.get(trm, "selected"))

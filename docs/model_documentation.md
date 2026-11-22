@@ -2,16 +2,16 @@
 
 ## Input
 
-Authoritative township-day panel:
+The township-day panel used for all modeling:
 
 `data/processed/ml/township_day_dataset.parquet`
 
-Approved predictors:
+The approved predictors:
 
 `data/processed/ml/feature_columns.csv`
 
-Do not rebuild this panel during training. Identity and leakage columns that
-must never enter `X` include `TRM`, `date`, `year`, `split`, `report_date`,
+The panel is not rebuilt during training. These identity and leakage columns
+must never go into `X`: `TRM`, `date`, `year`, `split`, `report_date`,
 `n_reports_next_day`, `week`, and the target `reported_next_day`.
 
 ## Splits
@@ -20,9 +20,9 @@ must never enter `X` include `TRM`, `date`, `year`, `split`, `report_date`,
 | --- | --- | --- |
 | Train | 2006–2020 | Fit estimators, scalers, and seasonal-prior rates |
 | Validation | 2021–2022 | Model selection, hyperparameter search, decision threshold |
-| Test | 2023–2025 | Reserved final evaluation only |
+| Test | 2023–2025 | Final evaluation only |
 
-Validated row counts (enforced by `config/model.yaml` `split.expected`):
+Expected row counts (checked against `split.expected` in `config/model.yaml`):
 
 | Split | Rows | Positives |
 | --- | --- | --- |
@@ -30,43 +30,45 @@ Validated row counts (enforced by `config/model.yaml` `split.expected`):
 | Validation | 32,528 | 155 |
 | Test | 48,792 | 134 |
 
-The positive rate is about 0.48%. Accuracy is not the primary metric.
+Only about 0.48% of rows are positive, so accuracy is not a useful headline
+metric.
 
 ## Estimators
 
-Artifacts are stored in `models/trained/<name>.joblib` as
+Each model is saved to `models/trained/<name>.joblib` as
 `{"model": estimator, "features": [...], "random_seed": 42, ...}`.
 
 | Name | Estimator | Notes |
 | --- | --- | --- |
-| baseline | `SeasonalPriorBaseline` | Month-specific positive rates from **training labels only** |
-| logistic_regression | `Pipeline(StandardScaler, LogisticRegression)` | Scaler fitted on train rows inside the pipeline |
+| baseline | `SeasonalPriorBaseline` | Month-specific positive rates from the training labels only |
+| logistic_regression | `Pipeline(StandardScaler, LogisticRegression)` | Scaler is fitted on training rows inside the pipeline |
 | decision_tree | `DecisionTreeClassifier` | No feature scaling (split-based model) |
 | random_forest | `RandomForestClassifier` | No feature scaling |
 
-`class_weight='balanced'` is the default for the sklearn classifiers. It
-reweights the training loss; **`predict_proba` is not a calibrated
-probability**. Use Brier score and reliability diagrams before any
-frequency-style reading of the scores.
+The sklearn classifiers use `class_weight='balanced'` by default. This only
+reweights the training loss, so the output of `predict_proba` should not be
+read as a calibrated probability. Check the Brier score and reliability
+diagrams before interpreting the scores as frequencies.
 
 ## Thresholds
 
 Threshold-independent metrics: PR-AUC (`average_precision`), ROC-AUC, Brier.
 
 Threshold-dependent metrics (precision, recall, F1, accuracy, confusion
-matrix) are reported at:
+matrix) are reported at two cutoffs:
 
 1. `0.50`
-2. A **validation-selected** cutoff that maximises F1 on 2021–2022 labels
+2. the cutoff that maximises F1 on the 2021–2022 validation labels
 
-The cutoff is never optimised on the test set.
+We never tune the cutoff on the test set.
 
-## Hyperparameter search (prepared, not required)
+## Hyperparameter search (optional)
 
-`scripts/08_train_models.py --tune` fits each grid point on train and selects
-by validation average precision. The grids in `config/model.yaml` are small
-(6 logistic, 9 tree, 8 forest points). There is no row-level shuffle split.
-Do not pass the test frame into `select_hyperparameters`.
+`scripts/08_train_models.py --tune` fits every grid point on the training
+years and picks the one with the best validation average precision. The grids
+in `config/model.yaml` are small (6 logistic, 9 tree, 8 forest points), and
+there is no row-level shuffle split. The test frame should not be passed to
+`select_hyperparameters`.
 
 ## Commands
 
@@ -76,8 +78,9 @@ python scripts/09_evaluate_models.py
 python scripts/09_evaluate_models.py --evaluate-test
 ```
 
-Default evaluation writes validation-focused artifacts only. `--evaluate-test`
-adds a separate test scoring stage after model and threshold selection.
+By default the evaluation script only writes validation results. Adding
+`--evaluate-test` runs a separate test-scoring step, which we only do once the
+model and threshold have been chosen.
 
 ## Artifact locations
 
@@ -85,6 +88,6 @@ adds a separate test scoring stage after model and threshold selection.
 | --- | --- |
 | `models/trained/` | Fitted joblib estimators |
 | `models/metadata/` | Feature list, config snapshot, seed, selected hyperparameters |
-| `outputs/metrics/` | Independent/dependent metric CSVs and `validation_report.md` |
-| `outputs/tables/` | Copies of metric tables |
-| `outputs/predictions/` | Township-day predicted probabilities (no test file unless opted in) |
+| `outputs/metrics/` | Threshold-independent/dependent metric CSVs and `validation_report.md` |
+| `outputs/tables/` | Copies of the metric tables |
+| `outputs/predictions/` | Township-day predicted probabilities (no test file unless `--evaluate-test` is used) |

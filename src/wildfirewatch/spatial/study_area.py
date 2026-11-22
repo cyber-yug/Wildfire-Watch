@@ -224,7 +224,7 @@ def expand_cluster(
     """Return townships in a contiguous region: activity + optional ring + holes.
 
     Zero-fire townships are kept when they touch or sit inside the cluster.
-    They are never dropped silently.
+    They are always kept.
     """
     import geopandas as gpd
 

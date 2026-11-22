@@ -41,7 +41,7 @@ def parse_daymet_provenance(header_lines: list[str]) -> dict[str, str | None]:
     """Separate extraction-software version from the V4 R1 dataset citation.
 
     The Single Pixel header reports ``Daymet Software Version 4.0`` and a
-    citation to dataset **Version 4 R1** (DOI 10.3334/ORNLDAAC/2129). Those
+    citation to dataset Version 4 R1 (DOI 10.3334/ORNLDAAC/2129). Those
     are not the same identifier.
     """
     blob = "\n".join(header_lines)

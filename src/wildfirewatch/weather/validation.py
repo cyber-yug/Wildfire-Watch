@@ -164,7 +164,7 @@ class StudyAreaExtractReport:
 
 
 def load_approved_study_area_townships(path: Path | str | None = None) -> pd.DataFrame:
-    """Authoritative 76-township membership from the finalized study-area CSV."""
+    """Load the 76 approved townships from the final study-area CSV."""
     cfg = data_config()["study_area"]
     source = Path(path) if path is not None else resolve_path(cfg["township_list"])
     frame = pd.read_csv(source, dtype={"TRM": "string"})

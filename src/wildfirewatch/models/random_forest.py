@@ -7,9 +7,8 @@ from sklearn.ensemble import RandomForestClassifier
 from wildfirewatch.models.input import project_seed
 from wildfirewatch.utils.paths import model_config
 
-# Tree ensembles are not scaled. Scaling would add a train-only transform with
-# no change to split structure and is omitted unless a later experiment documents
-# a reason to add it.
+# No scaling for the forest: tree splits don't change under scaling, so a
+# scaler would only add an extra step without affecting the model.
 
 
 def build_random_forest(overrides: dict[str, Any] | None = None) -> RandomForestClassifier:
