@@ -104,7 +104,10 @@ def compare_models(
         chosen = select_threshold_max_f1(val[target], val_prob)
         selected_thresholds[name] = chosen
         for split_name, frame in eval_splits.items():
-            prob = model.predict_proba(frame[features])[:, 1]
+            # Score validation using the exact probabilities that selected its
+            # threshold. Repeating parallel prediction can change the last bits
+            # of a score and flip a label exactly at that threshold.
+            prob = val_prob if split_name == "validation" else model.predict_proba(frame[features])[:, 1]
             y = frame[target]
             independent = threshold_independent_metrics(y, prob)
             independent_rows.append({"model": name, "split": split_name, **independent})

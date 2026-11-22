@@ -18,7 +18,10 @@ def expected_calibration_error(y_true, y_prob, n_bins: int = 10) -> float:
     bins = np.linspace(0, 1, n_bins + 1)
     ece = 0.0
     for i in range(n_bins):
-        mask = (y_prob >= bins[i]) & (y_prob < bins[i + 1])
+        # Include probability 1.0 in the final bin, without double-counting
+        # the shared boundaries of the earlier half-open bins.
+        upper = y_prob <= bins[i + 1] if i == n_bins - 1 else y_prob < bins[i + 1]
+        mask = (y_prob >= bins[i]) & upper
         if not mask.any():
             continue
         ece += mask.mean() * abs(y_true[mask].mean() - y_prob[mask].mean())
