@@ -1,0 +1,22 @@
+check,result,detail
+Row count equals full township x fire-season-day grid,PASS,"325,280 rows vs 76 x 4,280 = 325,280"
+Every township has every fire-season day,PASS,"rows per township min=4,280, max=4,280"
+"No duplicate (TRM, date) keys",PASS,0 duplicates
+Townships exactly match approved 76-township study area,PASS,"panel=76, approved=76, symmetric difference=0"
+Dates cover configured years and fire-season months only,PASS,"2006-04-01 to 2025-10-31; months [4, 5, 6, 7, 8, 9, 10]"
+"Calendar columns (year, month, doy, sin/cos doy) consistent with date",PASS,
+Split labels follow configured temporal boundaries,PASS,"train <= 2020, validation <= 2022, test 2023-2025"
+Split row and positive counts match config/model.yaml expectations,PASS,"train: 243,960 rows / 1,265 pos; validation: 32,528 rows / 155 pos; test: 48,792 rows / 134 pos"
+Only `report_date` has missing values,PASS,"report_date=323,726"
+`report_date` is missing exactly on negative rows,PASS,
+"Target is binary {0, 1}",PASS,
+Target equals (n_reports_next_day > 0),PASS,
+"For positives, report_date = date + 1 day",PASS,
+All approved features present in the Parquet,PASS,60 features; missing=[]
+No target/metadata leakage columns in the feature list,PASS,overlap=[]
+All features numeric with no infinite values,PASS,
+No constant features,PASS,constant=[]
+Weather values physically plausible,PASS,"tmin > tmax: 0, prcp < 0: 0, swe < 0: 0, srad < 0: 0, vp <= 0: 0"
+tavg = (tmin + tmax) / 2,PASS,
+Lag features equal the value on day t-k (no look-ahead),PASS,"tmax_lag1 max|err|=0.0e+00 (n=323,760); prcp_lag1 max|err|=0.0e+00 (n=323,760); tmax_lag7 max|err|=0.0e+00 (n=314,640); swe_lag3 max|err|=0.0e+00 (n=320,720)"
+Rolling features use days t-w+1..t only (no look-ahead),PASS,tmax_roll3 max|err|=5.0e-14; prcp_roll7_sum max|err|=1.1e-13; vp_roll14 max|err|=6.8e-13

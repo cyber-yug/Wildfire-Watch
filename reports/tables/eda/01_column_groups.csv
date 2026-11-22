@@ -1,0 +1,7 @@
+column_group,n_columns,dtypes,in_model_feature_list,examples
+Keys,2,"datetime64[us], string",False,"TRM, date"
+Base Daymet weather (day t),7,float64,True,"tmin, tmax, tavg, prcp, vp, srad ..."
+Engineered lag / rolling weather,49,float64,True,"tmax_lag1, tmax_lag3, tmax_lag7, tmax_roll3, tmax_roll7, tmax_roll14 ..."
+Calendar features,4,"float64, int32",True,"month, doy, sin_doy, cos_doy"
+Target and label metadata (not features),3,"datetime64[us], int64",False,"reported_next_day, n_reports_next_day, report_date"
+Split / time metadata (not features),3,"int32, int64, string",False,"year, week, split"

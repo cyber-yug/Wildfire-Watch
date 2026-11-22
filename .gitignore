@@ -41,3 +41,6 @@ outputs/**
 Thumbs.db
 .idea/
 .vscode/
+
+# Local copy of the shared OneDrive data release (never commit)
+WildfireWatch-Shared-Data/

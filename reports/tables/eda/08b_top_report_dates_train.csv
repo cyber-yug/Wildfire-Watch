@@ -1,0 +1,11 @@
+report_date,reports,townships,weekday,statutory_long_weekend
+2010-05-24,41,9,Monday,True
+2008-05-19,38,11,Monday,True
+2012-07-02,38,7,Monday,True
+2013-05-20,32,9,Monday,True
+2012-08-06,31,10,Monday,True
+2017-05-22,31,9,Monday,True
+2012-05-21,28,6,Monday,True
+2011-07-03,25,7,Sunday,True
+2012-09-03,24,8,Monday,True
+2017-07-03,24,8,Monday,False
