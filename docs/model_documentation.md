@@ -88,3 +88,7 @@ adds a separate test scoring stage after model and threshold selection.
 | `outputs/metrics/` | Independent/dependent metric CSVs and `validation_report.md` |
 | `outputs/tables/` | Copies of metric tables |
 | `outputs/predictions/` | Township-day predicted probabilities (no test file unless opted in) |
+| `outputs/tables/township_risk_ranking_validation.csv` | Per model and township: mean validation score, risk rank and percentile, observed fire days |
+| `outputs/metrics/township_prioritization_validation.csv` | Recall at top k townships, random expectation, Spearman rank correlation |
+| `outputs/metrics/daily_prioritization_validation.csv` | Recall at top k with townships ranked within each prediction date |
+| `outputs/maps/validation_risk_maps.png`, `validation_risk_map.html`, `validation_daily_risk_map.html` | Validation risk maps and daily slider map from `scripts/10_map_validation_risk.py` (see `docs/geographic_visualization.md`) |

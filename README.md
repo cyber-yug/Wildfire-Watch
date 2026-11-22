@@ -40,6 +40,7 @@ python scripts/06_process_weather.py
 python scripts/07_build_dataset.py
 python scripts/08_train_models.py --overwrite
 python scripts/09_evaluate_models.py
+python scripts/10_map_validation_risk.py   # validation risk maps + township ranking
 # Final hold-out only after model and threshold selection:
 # python scripts/09_evaluate_models.py --evaluate-test
 ```
