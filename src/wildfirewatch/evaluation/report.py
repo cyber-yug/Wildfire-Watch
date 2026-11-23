@@ -97,6 +97,7 @@ def write_validation_report(
             "",
             "## Limitations",
             "",
+            "- We used the same 2021-2022 validation data to choose each model's threshold and evaluate it, so the threshold-based results may be optimistic. We will check final test performance after the team agrees on the model and threshold.",
             "- The positive class is rare; a model can obtain high accuracy by predicting all negatives.",
             "- `class_weight='balanced'` changes the loss, not the sampling design.",
             "- Spatial clustering of fires can inflate apparent skill if townships are treated as independent.",

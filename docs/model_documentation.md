@@ -81,6 +81,48 @@ adds a separate test scoring stage after model and threshold selection.
 
 ## Artifact locations
 
+### Making the validation plots
+
+To run the initial evaluation and make the plots, use these commands from
+the project folder:
+
+```bash
+python scripts/09_evaluate_models.py
+python scripts/10_plot_validation.py
+```
+
+If you already have the evaluation results, just run the second command.
+It reads `outputs/metrics/threshold_independent_metrics.csv` and
+`threshold_dependent_metrics.csv` and uses the validation rows only.
+It does not need the model files or the full dataset, and it does not run
+any test-set evaluation.
+
+The plots are saved in `outputs/figures/`:
+
+- `validation_ap_comparison.png`: compares the models using average precision (AP).
+- `validation_confusion_matrices.png`: shows the actual township-day counts.
+- `validation_confusion_matrices_normalized.png`: shows percentages within each
+  actual class, making the missed and detected reports easier to compare.
+
+Both confusion matrix versions are useful. The counts show how many reports
+were missed and how many false alarms each model produced. In the percentage
+version, each nonempty row adds up to 100%. The bottom-right cell is recall:
+the percentage of actual reports the model detected. If an actual class has
+no cases, its row is shown as `n/a`.
+
+For this first evaluation, we chose each model's threshold by its highest F1
+on the 2021-2022 validation data. We then used that same data to evaluate it,
+so the threshold-based results may be optimistic. We will check final test
+performance after the team agrees on the model and threshold. The models
+also produce different numbers of alerts, which is worth keeping in mind
+when comparing the confusion matrices.
+
+The `outputs/` folder is ignored by Git, so the plots will not be included in
+the PR. Share the PNG files and the two metric CSVs separately with the team.
+With those CSVs and the plotting code, anyone can recreate the figures.
+
+### Saved evaluation artifacts
+
 | Path | Contents |
 | --- | --- |
 | `models/trained/` | Fitted joblib estimators |

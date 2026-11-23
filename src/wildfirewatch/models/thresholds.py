@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-from sklearn.metrics import f1_score
+from sklearn.metrics import f1_score, precision_recall_curve
 
 
 def candidate_thresholds(n: int = 99) -> np.ndarray:
@@ -14,10 +14,27 @@ def select_threshold_max_f1(
     *,
     thresholds: np.ndarray | None = None,
 ) -> dict[str, float]:
-    """Choose a decision threshold on validation labels only (maximum F1)."""
+    """Choose a decision threshold on validation labels only (maximum F1).
+
+    By default, consider every distinct validation probability, including
+    scores below 0.01. The precision-recall curve avoids rescoring all rows
+    separately for every candidate. Ties select the lowest threshold.
+    Explicit thresholds retain the caller's candidate order.
+    """
     y_true = np.asarray(y_true).astype(int)
     y_prob = np.asarray(y_prob, dtype=float)
-    grid = candidate_thresholds() if thresholds is None else np.asarray(thresholds, dtype=float)
+    if thresholds is None:
+        precision, recall, candidates = precision_recall_curve(y_true, y_prob)
+        denominator = precision[:-1] + recall[:-1]
+        scores = np.divide(
+            2 * precision[:-1] * recall[:-1],
+            denominator,
+            out=np.zeros_like(denominator),
+            where=denominator > 0,
+        )
+        grid = candidates[[int(np.argmax(scores))]]
+    else:
+        grid = np.asarray(thresholds, dtype=float)
     best = {"threshold": 0.5, "f1": -1.0, "precision": 0.0, "recall": 0.0, "criterion": "max_f1"}
     for threshold in grid:
         pred = (y_prob >= threshold).astype(int)
