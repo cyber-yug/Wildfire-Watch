@@ -5,7 +5,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from sklearn.metrics import roc_curve
+from sklearn.metrics import average_precision_score, precision_recall_curve, roc_auc_score, roc_curve
 
 from wildfirewatch.utils.paths import project_config, resolve_path
 
@@ -160,6 +160,58 @@ def plot_roc_comparison(
     ax.set_title("ROC comparison")
     ax.legend()
     dest = dest or resolve_path(project_config()["paths"]["outputs"]) / "figures" / "roc_comparison.png"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(dest, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+    return dest
+
+
+CURVE_COLORS = {
+    "baseline": "#999999", "logistic_regression": "#BB7447", "decision_tree": "#3D768A",
+    "random_forest": "#796DA4", "historical_township_rate": "#47784E",
+}
+
+
+def plot_ranking_curves(predictions: pd.DataFrame, dest: Path) -> Path:
+    """Validation PR and ROC curves for each model plus the historical township rate.
+
+    ``predictions`` is the validated prediction table (train and validation
+    rows only). The historical rate uses training rows only.
+    """
+    from wildfirewatch.evaluation.audit import TARGET, historical_predictions
+
+    if set(predictions["split"]) - {"train", "validation"}:
+        raise ValueError("Ranking curves use train and validation rows only")
+    reference = predictions.loc[predictions["model"].eq("baseline")]
+    history = historical_predictions(
+        reference.loc[reference["split"].eq("train")], reference.loc[reference["split"].eq("validation")]
+    )
+    validation = pd.concat([predictions.loc[predictions["split"].eq("validation")], history], ignore_index=True)
+    labels = {**MODEL_LABELS, "historical_township_rate": "Historical township rate"}
+    fig, (pr_ax, roc_ax) = plt.subplots(1, 2, figsize=(13, 5.6), constrained_layout=True)
+    prevalence = float(validation.loc[validation["model"].eq("baseline"), TARGET].mean())
+    for name in [*MODEL_LABELS, "historical_township_rate"]:
+        part = validation.loc[validation["model"].eq(name)]
+        if part.empty:
+            continue
+        y, p = part[TARGET].to_numpy(), part["probability"].to_numpy()
+        precision, recall, _ = precision_recall_curve(y, p)
+        fpr, tpr, _ = roc_curve(y, p)
+        style = "--" if name == "historical_township_rate" else "-"
+        pr_ax.step(recall, precision, where="post", linestyle=style, color=CURVE_COLORS.get(name),
+                   label=f"{labels.get(name, name)} (AP {average_precision_score(y, p):.4f})")
+        roc_ax.plot(fpr, tpr, linestyle=style, color=CURVE_COLORS.get(name),
+                    label=f"{labels.get(name, name)} (AUC {roc_auc_score(y, p):.3f})")
+    pr_ax.axhline(prevalence, color="#555555", linestyle=":", linewidth=1, label=f"Random ({prevalence:.3%})")
+    pr_ax.set(xlabel="Recall", ylabel="Precision", ylim=(0, 0.1), title="Precision-recall (y-axis cut at 10%)")
+    roc_ax.plot([0, 1], [0, 1], color="#555555", linestyle=":", linewidth=1, label="Random")
+    roc_ax.set(xlabel="False positive rate", ylabel="True positive rate", title="ROC")
+    pr_ax.legend(fontsize=8, frameon=False)
+    roc_ax.legend(fontsize=8, frameon=False, loc="lower right")
+    fig.suptitle("Validation 2021-2022: ranking across all township-days", fontsize=14)
+    fig.text(0.5, -0.02, "These curves pool all township-days. They do not show daily Top-K selection.",
+             ha="center", fontsize=9, color="#4c5863")
+    dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(dest, dpi=200, bbox_inches="tight")
     plt.close(fig)
