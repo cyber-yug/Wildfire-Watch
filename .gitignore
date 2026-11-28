@@ -32,6 +32,7 @@ data/processed/**
 # Models and outputs
 models/trained/**
 models/metadata/**
+models/experiments/*.joblib
 outputs/**
 !models/**/.gitkeep
 !outputs/**/.gitkeep

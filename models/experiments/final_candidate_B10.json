@@ -1,0 +1,50 @@
+{
+  "experiment": {
+    "id": "B10",
+    "kind": "hgb",
+    "features": "C+D+H+N",
+    "params": {
+      "learning_rate": 0.03,
+      "max_iter": 200,
+      "max_leaf_nodes": 7,
+      "min_samples_leaf": 500,
+      "l2_regularization": 10.0
+    },
+    "note": "HGB shallow, strong regularisation"
+  },
+  "features": [
+    "month",
+    "doy",
+    "sin_doy",
+    "cos_doy",
+    "vpd_kpa",
+    "vpd_roll3",
+    "vpd_roll7",
+    "dry_run_days",
+    "prcp_sum30",
+    "prcp_sum60",
+    "snow_free_days",
+    "tmax_anom30",
+    "hist_log_rate_prior_years",
+    "hist_log_prev_season",
+    "hist_log_reports_365d",
+    "hist_log_reports_30d",
+    "hist_log_reports_7d",
+    "hist_log_days_since_report",
+    "nbr_log_fires_7d",
+    "nbr_log_fires_30d",
+    "reg_log_fires_1d",
+    "reg_log_fires_7d"
+  ],
+  "n_features": 22,
+  "train_years": [
+    2007,
+    2020
+  ],
+  "burn_in_year": 2006,
+  "train_rows": 227696,
+  "train_positives": 1171,
+  "ranking_strategy": "alert budget: 10 x number of prediction days, highest scores across all township-days",
+  "joblib_sha256": "bfa3d382a6b335beb80cb94afe263708618dd11e6e8f56d9df7416d026d1c2db",
+  "frozen_on": "2026-11-24"
+}
