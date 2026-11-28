@@ -20,6 +20,8 @@ from wildfirewatch.evaluation.audit import (
     next_day_targets, prepare_predictions, probability_errors, reliability_table,
     threshold_audit,
 )
+from wildfirewatch.evaluation.calibration import brier_check, undo_balanced_weighting
+from wildfirewatch.evaluation.calibration import reliability_table as quantile_reliability
 from wildfirewatch.utils.identifiers import pad_ats_trm
 
 
@@ -134,6 +136,16 @@ def main() -> None:
             "class_weight": {k: v for k, v in params.items() if k.endswith("class_weight")},
         }
 
+    # Gautam's Brier question: undo class_weight='balanced' with the training rate only,
+    # then compare with always predicting that rate.
+    train_rate = float(train[TARGET].mean())
+    weighted = {name for name, d in model_details.items() if "balanced" in d["class_weight"].values()}
+    brier = brier_check(validation, train_rate, weighted)
+    corrected_reliability = []
+    for name, group in validation.groupby("model"):
+        p = undo_balanced_weighting(group["probability"], train_rate) if name in weighted else group["probability"]
+        corrected_reliability.append(quantile_reliability(group[TARGET], p).assign(model=name))
+
     history = historical_predictions(train, val)
     ranking = daily_prioritization(pd.concat([validation, history], ignore_index=True))
     tables = {
@@ -141,13 +153,15 @@ def main() -> None:
         "probability_errors": probability_errors(validation),
         "reliability": reliability_table(validation), "thresholds": threshold_results,
         "score_alignment": pd.DataFrame(score_rows), "daily_prioritization": ranking,
+        "brier_prior_corrected": brier,
+        "reliability_prior_corrected": pd.concat(corrected_reliability, ignore_index=True),
     }
     output.mkdir(parents=True, exist_ok=True)
     for name, table in tables.items():
         table.to_csv(output / f"{name}.csv", index=False)
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], text=True, capture_output=True)
     status = subprocess.run(["git", "-C", str(root), "status", "--short"], text=True, capture_output=True)
-    code_paths = [Path(__file__), ROOT / "src/wildfirewatch/evaluation/audit.py"]
+    code_paths = [Path(__file__), ROOT / "src/wildfirewatch/evaluation/audit.py", ROOT / "src/wildfirewatch/evaluation/calibration.py"]
     for name in ["model", "project", "data"]:
         inputs[f"config_{name}"] = root / "config" / f"{name}.yaml"
     manifest = {
@@ -161,6 +175,8 @@ def main() -> None:
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str) + "\n")
     print(tables["checks"].to_string(index=False))
+    print("\nBrier before and after undoing balanced weighting:")
+    print(brier.round(6).to_string(index=False))
     print("\nDaily prioritization:")
     print(ranking[["model", "k", "precision", "recall", "lift_vs_random"]].to_string(index=False))
     print(f"\nAudit files: {output}")
