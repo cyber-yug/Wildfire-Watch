@@ -60,3 +60,35 @@ def daily_topk(
     out["positives"] = total
     out["n_days"] = float(n_days)
     return out
+
+
+def budget_cutoff(scores, total: int) -> float:
+    """Score of the ``total``-th highest row: alert on ``score >= cutoff``.
+
+    Chosen on one period and then kept fixed, so later periods can send more
+    or fewer alerts than ``total``. Scores are rounded to ``TIE_DECIMALS``
+    like every other ranking here.
+    """
+    rounded = pd.Series(np.asarray(scores, dtype=float)).round(TIE_DECIMALS)
+    if not np.isfinite(rounded).all():
+        raise ValueError("Scores must be finite")
+    if not isinstance(total, (int, np.integer)) or not 0 < total <= len(rounded):
+        raise ValueError("total must be a positive integer no larger than the number of rows")
+    return float(rounded.nlargest(int(total)).iloc[-1])
+
+
+def cutoff_selection(frame: pd.DataFrame, scores, cutoff: float, *, model: str) -> pd.DataFrame:
+    """Alert on every row with ``score >= cutoff``.
+
+    The output has the same columns as ``alert_budget.budget_selection``, so
+    ``alerts_per_day``, ``swap_comparison`` and ``paired_day_bootstrap`` work on it.
+    """
+    out = frame[["TRM", "date", TARGET]].copy().reset_index(drop=True)
+    out["model"] = model
+    out["probability"] = np.asarray(scores, dtype=float)
+    if len(out) != len(frame) or not np.isfinite(out["probability"]).all():
+        raise ValueError("One finite score is needed per row")
+    out["weight"] = (out["probability"].round(TIE_DECIMALS) >= cutoff).astype(float)
+    out["expected_hits"] = out["weight"] * out[TARGET]
+    out["expected_false_alarms"] = out["weight"] * (1 - out[TARGET])
+    return out[["model", "TRM", "date", TARGET, "probability", "weight", "expected_hits", "expected_false_alarms"]]

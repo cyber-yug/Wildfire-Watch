@@ -162,3 +162,44 @@ def test_selection_probability_sums_to_k():
     frame = _ranking_frame()
     prob = selection_probability(frame, "probability", 5)
     assert prob.groupby(frame["date"]).sum().round(9).eq(5).all()
+
+
+def _budget_frame(n_townships=5, n_days=4, seed=1):
+    rng = np.random.default_rng(seed)
+    dates = pd.date_range("2021-06-01", periods=n_days)
+    frame = pd.DataFrame([(f"{i:06d}", d) for d in dates for i in range(n_townships)], columns=["TRM", "date"])
+    frame["reported_next_day"] = rng.integers(0, 2, len(frame))
+    frame["score"] = rng.uniform(0, 1, len(frame))
+    return frame
+
+
+def test_budget_cutoff_matches_period_top_k_on_the_same_rows():
+    from wildfirewatch.evaluation.alert_budget import budget_selection
+    from wildfirewatch.evaluation.ranking import budget_cutoff, cutoff_selection
+
+    frame = _budget_frame()
+    cutoff = budget_cutoff(frame["score"], 7)
+    fixed = cutoff_selection(frame, frame["score"], cutoff, model="m")
+    topk = budget_selection(frame, frame["score"], 7, model="m")
+    assert fixed["weight"].sum() == 7
+    assert np.allclose(fixed["weight"], topk["weight"])
+
+
+def test_fixed_cutoff_lets_the_alert_count_change_on_new_rows():
+    from wildfirewatch.evaluation.ranking import budget_cutoff, cutoff_selection
+
+    frame = _budget_frame()
+    cutoff = budget_cutoff(frame["score"], 6)
+    hotter = cutoff_selection(frame, frame["score"] + 0.2, cutoff, model="m")
+    assert hotter["weight"].sum() > 6
+    assert set(hotter["weight"].unique()) <= {0.0, 1.0}
+    assert np.allclose(hotter["expected_hits"], hotter["weight"] * frame["reported_next_day"])
+
+
+def test_budget_cutoff_rejects_bad_totals():
+    from wildfirewatch.evaluation.ranking import budget_cutoff
+
+    with pytest.raises(ValueError):
+        budget_cutoff([0.1, 0.2], 3)
+    with pytest.raises(ValueError):
+        budget_cutoff([0.1, np.nan], 1)

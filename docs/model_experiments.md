@@ -1,7 +1,7 @@
 # Model improvement experiments and the frozen candidate
 
 Date: 2026-11-24. Branch `feature/try-different-models` (not committed).
-Code: `scripts/14_model_experiments.py`, `src/wildfirewatch/features/engineered_features.py`,
+Code: `scripts/15_model_experiments.py`, `src/wildfirewatch/features/engineered_features.py`,
 `src/wildfirewatch/evaluation/ranking.py`, `tests/test_engineered_features.py`.
 
 **The test years (2023–2025) were never read for metrics.** Test rows are dropped
@@ -22,6 +22,13 @@ any feature is built.
 * AP went from 0.0076 (old LR) and 0.022 (historical list) to **0.161** on 2021–2022.
   Brier is 0.0044, below the 0.0047 of a constant-rate guess. The probabilities are
   usable: the mean score is 0.0054 against an actual rate of 0.0048.
+* **Correction (2026-11-28): the budget numbers above choose the alerts with the
+  whole period's scores, so they cannot be used in practice.** Section 4b repeats
+  them with a cutoff fixed in advance. B10 fitted on 2007–2017, with the cutoff set
+  on 2018–2020 for 10 alerts a day, sent **11.6 a day** on 2021–2022 and caught
+  **71.0%**. The historical list given the same number of alerts caught 66.3%:
+  +7.3 hits, interval −1.7 to +16.6. In the four CV folds that can be run this way, B10 beat the
+  same-count historical list every time (mean 0.726 vs 0.612).
 * **If we must pick exactly 10 townships every day, no model beats the historical
   list.** On 2021–2022 B10 had 5.5 fewer hits (interval −12.5 to +1). The models'
   advantage comes from knowing *which days* are dangerous.
@@ -157,6 +164,65 @@ B10 calibration on 2021–2022, by score decile:
 
 The top 10% of township-days by score hold 65% of the 2021–2022 reports.
 
+## 4b. Budget recall with a fixed cutoff (2026-11-28)
+
+**Why.** The budget recall in Sections 3 and 4 gives the 10 × days highest
+township-days *of the scored period* an alert. Choosing them needs every score in
+the period, including days that have not happened yet, so it cannot run in
+practice. Hyunseong's `scripts/14_alert_budget.py` has the same issue.
+
+**What changed.** `python scripts/15_model_experiments.py --stage budget --ids B10 B05 B20`
+reuses `alert_budget.budget_selection`, `alerts_per_day`, `swap_comparison` and
+`paired_day_bootstrap` from that PR and adds `ranking.budget_cutoff` /
+`ranking.cutoff_selection`. For each period:
+
+1. Fit the model on the training years except the last three (2007–2017 for validation).
+2. Score those last three years (2018–2020) and take the score that gives 10 alerts a
+   day on average there. That is the cutoff.
+3. Keep the model and the cutoff fixed. On the scored years, send an alert whenever
+   `score >= cutoff`, then **count how many alerts that actually is**.
+4. Compare with the historical list **given the same total alerts** (rates from all
+   training years of the period, the stronger version), and with the fixed 10-a-day list.
+
+Fold 1 (fit 2007–2010) is left out because only one year would remain for fitting.
+Output: `outputs/experiments/budget_fixed_cutoff/summary.csv`.
+
+**2021–2022** (cutoff from 2018–2020, 155 positives, 428 days):
+
+| Ranking | Alerts / day | Median / max per day | Days with none | Recall | Precision | Hits vs same-count history (95% interval) |
+| --- | ---: | --- | ---: | ---: | ---: | --- |
+| **B10 fixed cutoff** | **11.6** | 13 / 24 | 2 | **0.710** | 0.022 | **+7.3 (−1.7 to +16.6)** |
+| Historical, same count | 11.6 | – | 0 | 0.663 | 0.021 | – |
+| Historical, fixed 10/day | 10.0 | 10 / 10 | 0 | 0.639 | 0.023 | – |
+| B05 fixed cutoff | 11.5 | 11 / 41 | 13 | 0.697 | 0.022 | +5.6 (−3.0 to +14.6) |
+| B20 fixed cutoff | 12.8 | 14 / 28 | 0 | 0.742 | 0.021 | +7.7 (−1.0 to +16.5) |
+| B10 top-K over period (old metric, reference) | 10.0 | 10 / 21 | 8 | 0.697 | 0.025 | – |
+
+**CV folds, B10:**
+
+| Fold | Fit / cutoff / scored | Alerts / day | B10 recall | Same-count history | Hits vs history (95% interval) |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 2 | 2007–09 / 2010–12 / 2013–14 | 12.4 | 0.799 | 0.718 | +16.6 (+5.4 to +28.5) |
+| 3 | 2007–11 / 2012–14 / 2015–16 | 11.1 | 0.676 | 0.629 | +6.9 (−3.0 to +16.8) |
+| 4 | 2007–13 / 2014–16 / 2017–18 | 10.2 | 0.737 | 0.568 | +31.4 (+18.7 to +46.4) |
+| 5 | 2007–15 / 2016–18 / 2019–20 | 8.1 | 0.692 | 0.532 | +20.8 (+9.7 to +32.9) |
+| Mean | | 10.4 | 0.726 | 0.612 | B10 ahead in 4 / 4 |
+
+What this shows:
+
+* With a fixed cutoff the alert count drifts from 10 a day: **8.1 to 12.4** in these
+  periods. Recall is therefore always reported next to alerts sent, and the
+  historical list is always given the same total.
+* B10 keeps its lead over the historical list when the cutoff is fixed in advance.
+  The 2021–2022 interval still includes zero, as before.
+* B20 has the highest 2021–2022 recall again, but it also sent the most alerts
+  (12.8 a day) and was only level with history in fold 3 (+0.4 hits). Section 4's rule (choose on the folds, not on
+  validation) still points to B10.
+* The validation model here is fitted on 2007–2017, not the frozen 2007–2020 model.
+  Retraining on 2007–2020 would shift the scores, and the 2018–2020 cutoff would no
+  longer mean 10 a day. See Section 5.
+* 2021–2022 has been looked at several times now. It is a check, not a clean holdout.
+
 ## 5. Frozen candidate (do not change before the test run)
 
 * **Model:** `HistGradientBoostingClassifier(learning_rate=0.03, max_iter=200, max_leaf_nodes=7,
@@ -164,8 +230,13 @@ The top 10% of township-days by score hold 65% of the 2021–2022 reports.
 * **Features (22):** `month, doy, sin_doy, cos_doy`, the 8 dryness, 6 history and 4 nearby-activity features above.
 * **Training data:** 2007–2020 (2006 burn-in), 227,696 rows, 1,171 positives. It reproduces validation AP 0.1606.
 * **Artifact:** `models/experiments/final_candidate_B10.joblib` plus `.json` (SHA-256 inside). Ignored by Git, like other trained models.
-* **Ranking strategy:** alert budget = 10 × number of prediction days, given to the highest scores across all township-days.
-  Report fixed 10/day Recall@K alongside it.
+* **Ranking strategy (updated 2026-11-28):** alert when the score is at or above a fixed cutoff, chosen to give
+  10 alerts a day on average on 2018–2020 with B10 fitted on 2007–2017 (Section 4b). The model and cutoff are
+  frozen together. Report alerts sent next to recall, compare with the historical list given the same total
+  alerts, and report fixed 10/day Recall@K too.
+* **Open point for the team:** the test run should use the 2007–2017 model and its cutoff, not the 2007–2020
+  `final_candidate_B10.joblib`, whose scores the cutoff was not set on. The frozen artifact has not been
+  regenerated yet.
 * **Comparison baselines:** historical township rate (fit on 2007–2020) and the original A01 model.
 
 ## 6. Test protocol (not yet run)
@@ -173,11 +244,11 @@ The top 10% of township-days by score hold 65% of the 2021–2022 reports.
 1. The team agrees on Section 5 and the primary metric (budget recall) before anyone runs it.
 2. Rebuild the engineered features with fire reports through 2025, so that test-day features
    use reports up to day `t`, which is the same definition as in development.
-3. Score 2023–2025 **once** with the saved B10 model and the R01 / A01 baselines. Report AP, the PR curve,
-   budget recall, Recall@5/10/20, Precision@K, Brier, results per year, and alerts per day.
+3. Score 2023–2025 **once** with the saved B10 model, its fixed cutoff and the R01 / A01 baselines. Report AP, the PR curve,
+   fixed-cutoff budget recall with alerts sent, same-count historical recall, Recall@5/10/20, Precision@K, Brier, results per year, and alerts per day.
 4. Do not change the model after seeing those numbers.
 
-Script 14 has no test option on purpose. The test run should be a short, separate, reviewed script.
+Script 15 has no test option on purpose. The test run should be a short, separate, reviewed script.
 
 ## 7. Limitations
 

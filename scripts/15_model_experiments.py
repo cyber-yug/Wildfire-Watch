@@ -11,14 +11,16 @@ Stages
 ------
 ``cv``          Run experiments on the five training-period folds (2007-2020).
 ``validation``  Refit chosen experiments on 2007-2020 and score 2021-2022 once.
+``budget``      Alert-budget recall with a cutoff fixed before the scored years.
 
 2006 is a burn-in year for every experiment: history features need at least
 one earlier season, so 2006 rows are never used for fitting or scoring.
 
 Usage::
 
-    python scripts/14_model_experiments.py --stage cv --only A
-    python scripts/14_model_experiments.py --stage validation --ids B07 B12
+    python scripts/15_model_experiments.py --stage cv --only A
+    python scripts/15_model_experiments.py --stage validation --ids B07 B12
+    python scripts/15_model_experiments.py --stage budget --ids B10
 """
 from __future__ import annotations
 
@@ -41,7 +43,10 @@ from sklearn.tree import DecisionTreeClassifier
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from wildfirewatch.evaluation.ranking import daily_topk  # noqa: E402
+from wildfirewatch.evaluation.alert_budget import alerts_per_day, budget_selection  # noqa: E402
+from wildfirewatch.evaluation.hybrid_ranking import paired_day_bootstrap  # noqa: E402
+from wildfirewatch.evaluation.priority_diagnostics import HISTORY, selection_weights, swap_comparison  # noqa: E402
+from wildfirewatch.evaluation.ranking import budget_cutoff, cutoff_selection, daily_topk  # noqa: E402
 from wildfirewatch.features.engineered_features import (  # noqa: E402
     DRYNESS_FEATURES,
     HISTORY_FEATURES,
@@ -66,6 +71,8 @@ FOLDS = [
     {"fold": 5, "train": (2007, 2018), "valid": (2019, 2020)},
 ]
 FINAL = {"fold": 0, "train": (2007, 2020), "valid": (2021, 2022)}
+PER_DAY = 10
+CUTOFF_YEARS = 3  # last training years of each period, used only to fix the alert cutoff
 
 BASE = load_approved_features()
 CALENDAR = ["month", "doy", "sin_doy", "cos_doy"]
@@ -299,6 +306,111 @@ def run(stage: str, ids: list[str] | None, only: str | None, rebuild: bool) -> N
               flush=True)
 
 
+# ---------------------------------------------------------------- alert budget
+def period_metrics(selected: pd.DataFrame, n_days: int, positives: int) -> pd.DataFrame:
+    rows = selected.groupby("model").agg(alerts=("weight", "sum"), hits=("expected_hits", "sum"))
+    rows["alerts_per_day"] = rows["alerts"] / n_days
+    rows["recall"] = rows["hits"] / positives
+    rows["precision"] = rows["hits"] / rows["alerts"]
+    return rows.join(alerts_per_day(selected).set_index("model")).reset_index()
+
+
+def budget_period(exp: dict, data: pd.DataFrame, period: dict) -> tuple[pd.DataFrame, pd.DataFrame, float]:
+    """Fit, fix the cutoff, then score one evaluation period without changing anything.
+
+    * The model is fitted on the period's training years minus the last
+      ``CUTOFF_YEARS``.
+    * The cutoff is the score that gives ``PER_DAY`` alerts per day on average
+      over those last years. Evaluation labels and scores are never used to set it.
+    * The same model and cutoff score the evaluation years: alert when
+      ``score >= cutoff``. The number of alerts sent is whatever it turns out to be.
+
+    Rankings compared on the evaluation years:
+
+    * ``<id> fixed cutoff``: the deployable rule above.
+    * ``historical_township_rate``: the historical list given the *same total
+      alerts* the fixed cutoff actually sent, so recall is like-for-like.
+      Rates use every training year of the period (the stronger baseline).
+    * ``historical top-10 fixed``: the fixed 10-per-day list.
+    * ``<id> top-K over period``: the earlier budget metric (exactly
+      10 x days, chosen with the whole period's scores). Reference only; it
+      needs scores from the future, so it cannot be deployed.
+    """
+    years = data["year"]
+    first, last = period["train"]
+    fit_years = (first, last - CUTOFF_YEARS)
+    cut_years = (last - CUTOFF_YEARS + 1, last)
+    fit = data[years.between(*fit_years)]
+    cut = data[years.between(*cut_years)].reset_index(drop=True)
+    valid = data[years.between(*period["valid"])].reset_index(drop=True)
+
+    cols = features_for(exp["features"])
+    model = build_model(exp["kind"], exp["params"]).fit(fit[cols], fit[TARGET].astype(int))
+    cut_scores = model.predict_proba(cut[cols])[:, 1]
+    cutoff = budget_cutoff(cut_scores, PER_DAY * cut["date"].nunique())
+    scores = model.predict_proba(valid[cols])[:, 1]
+
+    n_days, positives = valid["date"].nunique(), int(valid[TARGET].sum())
+    name = f"{exp['id']} fixed cutoff"
+    deployable = cutoff_selection(valid, scores, cutoff, model=name)
+    sent = int(round(deployable["weight"].sum()))
+    if sent == 0:
+        raise ValueError(f"{exp['id']} fold {period['fold']}: the fixed cutoff sent no alerts")
+    hist = historical_rate_scores(data[years.between(first, last)], valid)
+    selected = pd.concat([
+        deployable,
+        budget_selection(valid, hist, sent, model=HISTORY),
+        selection_weights(valid.assign(model="historical top-10 fixed", probability=hist), k=PER_DAY),
+        budget_selection(valid, scores, PER_DAY * n_days, model=f"{exp['id']} top-K over period"),
+    ], ignore_index=True)
+
+    pair = selected[selected["model"].isin([HISTORY, name])]
+    noise = paired_day_bootstrap(pair)
+    swaps, _ = swap_comparison(pair)
+    rows = period_metrics(selected, n_days, positives)
+    rows = rows.merge(noise[["model", "net_hits", "ci_low", "ci_high"]], on="model", how="left")
+    rows = rows.merge(swaps.loc[swaps["model"].eq(name), ["model", "gained_positives", "lost_positives"]],
+                      on="model", how="left")
+    cut_sent = cutoff_selection(cut, cut_scores, cutoff, model="cutoff years")["weight"].sum()
+    rows.insert(0, "id", exp["id"])
+    rows.insert(1, "fold", period["fold"])
+    rows.insert(2, "fit_years", f"{fit_years[0]}-{fit_years[1]}")
+    rows.insert(3, "cutoff_years", f"{cut_years[0]}-{cut_years[1]}")
+    rows.insert(4, "eval_years", f"{period['valid'][0]}-{period['valid'][1]}")
+    rows["cutoff"] = cutoff
+    rows["cutoff_years_alerts_per_day"] = cut_sent / cut["date"].nunique()
+    rows["positives"] = positives
+    rows["n_days"] = n_days
+    return rows, selected.assign(fold=period["fold"]), cutoff
+
+
+def budget(ids: list[str] | None) -> None:
+    """Budget recall with a cutoff fixed before the evaluation years (CV folds and 2021-2022)."""
+    data = load_dev_panel()
+    data = data[data["year"] > BURN_IN_YEAR].reset_index(drop=True)
+    assert data["year"].max() <= LAST_DEV_YEAR and "test" not in set(data["split"])
+    chosen = [e for e in EXPERIMENTS if e["id"] in (ids or ["B10"]) and e["kind"] not in {"hist", "seasonal"}]
+    # A period needs at least two fit years before its cutoff years (fold 1 is skipped).
+    periods = [f for f in FOLDS if f["train"][1] - f["train"][0] + 1 >= CUTOFF_YEARS + 2] + [FINAL]
+    out = OUT / "budget_fixed_cutoff"
+    out.mkdir(parents=True, exist_ok=True)
+    tables, selections = [], []
+    for exp in chosen:
+        for period in periods:
+            rows, selected, cutoff = budget_period(exp, data, period)
+            tables.append(rows)
+            selections.append(selected.assign(id=exp["id"]))
+            print(f"{exp['id']} fold {period['fold']} eval {period['valid']}: cutoff {cutoff:.5f}", flush=True)
+    table = pd.concat(tables, ignore_index=True)
+    table.to_csv(out / "summary.csv", index=False)
+    pd.concat(selections).to_parquet(out / "selections.parquet", index=False)
+    with pd.option_context("display.width", 250, "display.max_columns", 30):
+        print(table[["id", "fold", "eval_years", "model", "alerts", "alerts_per_day", "hits", "recall", "precision",
+                     "median_alerts_per_day", "max_alerts_per_day", "days_with_no_alerts", "net_hits", "ci_low",
+                     "ci_high", "cutoff_years_alerts_per_day"]].round(3).to_string(index=False))
+    print(f"\nFiles: {out}")
+
+
 def freeze(exp_id: str) -> None:
     """Refit one experiment on 2007-2020 exactly as in the validation stage and save it.
 
@@ -334,12 +446,14 @@ def freeze(exp_id: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--freeze", metavar="ID", help="Refit one experiment on 2007-2020 and save it")
-    parser.add_argument("--stage", choices=["cv", "validation"], default="cv")
+    parser.add_argument("--stage", choices=["cv", "validation", "budget"], default="cv")
     parser.add_argument("--ids", nargs="*")
     parser.add_argument("--only", help="Run experiments whose id starts with this prefix (plus baselines)")
     parser.add_argument("--rebuild-features", action="store_true")
     args = parser.parse_args()
     if args.freeze:
         freeze(args.freeze)
+    elif args.stage == "budget":
+        budget(args.ids)
     else:
         run(args.stage, args.ids, args.only, args.rebuild_features)
