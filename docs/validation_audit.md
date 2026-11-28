@@ -15,7 +15,17 @@ The test set was not evaluated. No models were retrained. All 111 tests passed.
 
 ## Why the Brier scores are high
 
-Only 0.477% of validation rows are positive, but average scores are 32.38% for DT, 52.80% for LR and 18.86% for RF. All three use `class_weight='balanced'`. This may contribute, but I have not tested different weights.
+Only 0.477% of validation rows are positive, but average scores are 32.38% for DT, 52.80% for LR and 18.86% for RF. All three use `class_weight='balanced'`.
+
+**Update: the weighting explains it.** Balanced weights train a model as if half the rows were reports. I undid that by multiplying each score's odds by the training report rate (0.519%), without retraining. For a decision tree leaf this is exact. After that, Brier dropped to about the same level as always predicting the training rate:
+
+| Model | Brier | Brier after undoing the weighting | Always predicting 0.519% |
+| --- | ---: | ---: | ---: |
+| Decision tree | 0.2063 | 0.00477 | 0.00474 |
+| Logistic regression | 0.3134 | 0.00477 | 0.00474 |
+| Random forest | 0.0567 | 0.00475 | 0.00474 |
+
+So the high Brier comes from the weighting, and once it's removed the scores don't carry more probability information than the base rate. The scores are fine for ranking, but we shouldn't present them as probabilities. This is in `brier_prior_corrected.csv` and `reliability_prior_corrected.csv` from `scripts/11_audit_validation.py`.
 
 Most squared error comes from the many rows with no report. The models often give them high scores. The baseline's Brier is lower, but it also gives actual positives very low scores. A lower Brier alone does not mean a better daily ranking.
 
