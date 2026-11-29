@@ -23,8 +23,9 @@ from wildfirewatch.models.thresholds import select_threshold_max_f1
 
 MODES = ("validation", "test")
 CUTOFF_TOLERANCE = 1e-6
-# B10 blue, then the proposal's three models; the township list is a gray dashed line.
+# Blue is B10, the next three are LR, DT and RF. The township list is drawn in gray.
 CURVE_COLORS = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100")
+LIST_COLOR = "#777777"
 
 
 def scored_years(mode: str, split: dict) -> tuple[int, int]:
@@ -42,7 +43,11 @@ def list_years(first: int, train_end: int, scored: tuple[int, int]) -> list[tupl
     year before the scored period, so the test comparison isn't two years old.
     They are the same thing for the validation years.
     """
-    return sorted({(first, train_end), (first, scored[0] - 1)})
+    periods = [(first, train_end)]
+    up_to_date = (first, scored[0] - 1)
+    if up_to_date not in periods:
+        periods.append(up_to_date)
+    return periods
 
 
 def check_rows(frame: pd.DataFrame, expected: dict) -> None:
@@ -50,7 +55,7 @@ def check_rows(frame: pd.DataFrame, expected: dict) -> None:
     if frame.duplicated(KEYS).any():
         raise ValueError("Duplicate township/date rows")
     found = {"n_rows": len(frame), "n_positive": int(frame[TARGET].sum())}
-    wanted = {key: int(expected[key]) for key in found}
+    wanted = {"n_rows": int(expected["n_rows"]), "n_positive": int(expected["n_positive"])}
     if found != wanted:
         raise ValueError(f"Scored years have {found}, but config says {wanted}")
 
@@ -68,7 +73,10 @@ def check_cutoff(scores, n_days: int, *, per_day: int, frozen: float) -> float:
 
 def check_same_scores(ours, saved) -> None:
     """Stop if a saved model isn't the one the team agreed on."""
-    difference = float(np.max(np.abs(np.asarray(ours, dtype=float) - np.asarray(saved, dtype=float))))
+    ours = np.asarray(ours, dtype=float)
+    saved = np.asarray(saved, dtype=float)
+    difference = float(np.max(np.abs(ours - saved)))
+    # Written this way so a missing score (NaN) also stops the run.
     if not difference <= CUTOFF_TOLERANCE:
         raise ValueError(f"The saved model's scores differ from the agreed model's by up to {difference:.6f}")
 
@@ -79,13 +87,16 @@ def check_same_features(before: pd.DataFrame, after: pd.DataFrame, columns: list
     right = after.set_index(KEYS)[columns].sort_index()
     if not left.index.equals(right.index):
         raise ValueError("The earlier years have different rows")
-    changed = [c for c in columns if not np.allclose(left[c], right[c], rtol=0, atol=1e-9, equal_nan=True)]
+    changed = []
+    for column in columns:
+        if not np.allclose(left[column], right[column], rtol=0, atol=1e-9, equal_nan=True):
+            changed.append(column)
     if changed:
         raise ValueError(f"Features of earlier years changed after adding later years: {changed}")
 
 
 def check_lock(lock_path: Path, rerun_reason: str | None) -> list[dict]:
-    """Refuse a repeat test run unless a reason is given; return the earlier run records."""
+    """Refuse a repeat test run unless a reason is given. Returns the earlier run records."""
     if not lock_path.exists():
         return []
     history = json.loads(lock_path.read_text())["runs"]
@@ -98,15 +109,20 @@ def check_lock(lock_path: Path, rerun_reason: str | None) -> list[dict]:
 
 
 def write_lock(lock_path: Path, previous: list[dict], record: dict) -> None:
-    record = {**record, "utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    record = dict(record)
+    record["utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path.write_text(json.dumps({"runs": [*previous, record]}, indent=2, default=str) + "\n")
+    lock_path.write_text(json.dumps({"runs": previous + [record]}, indent=2, default=str) + "\n")
 
 
 def uses_balanced_weights(model) -> bool:
     """True if the model, or any step of a pipeline, was fitted with balanced class weights."""
-    params = model.get_params(deep=True) if hasattr(model, "get_params") else {}
-    return any(key.endswith("class_weight") and str(value).startswith("balanced") for key, value in params.items())
+    if not hasattr(model, "get_params"):
+        return False
+    for key, value in model.get_params(deep=True).items():
+        if key.endswith("class_weight") and str(value).startswith("balanced"):
+            return True
+    return False
 
 
 def score_summary(name: str, y, p, *, train_rate: float, balanced: bool) -> dict:
@@ -116,18 +132,22 @@ def score_summary(name: str, y, p, *, train_rate: float, balanced: bool) -> dict
     """
     y = np.asarray(y).astype(int)
     p = np.asarray(p, dtype=float)
+    corrected = np.nan
+    if balanced:
+        corrected = float(np.mean((undo_balanced_weighting(p, train_rate) - y) ** 2))
     return {
         "model": name, "n_rows": len(y), "positives": int(y.sum()), "positive_rate": float(y.mean()),
         "average_precision": float(average_precision_score(y, p)), "roc_auc": float(roc_auc_score(y, p)),
         "mean_score": float(p.mean()), "brier": float(np.mean((p - y) ** 2)),
-        "brier_corrected": float(np.mean((undo_balanced_weighting(p, train_rate) - y) ** 2)) if balanced else np.nan,
+        "brier_corrected": corrected,
         "brier_always_training_rate": float(np.mean((train_rate - y) ** 2)),
     }
 
 
 def max_f1_threshold(y, p) -> float:
     """Threshold with the best F1 on these rows, on scores rounded like the rankings."""
-    return round(select_threshold_max_f1(y, np.round(np.asarray(p, dtype=float), TIE_DECIMALS))["threshold"], TIE_DECIMALS)
+    rounded = np.round(np.asarray(p, dtype=float), TIE_DECIMALS)
+    return round(select_threshold_max_f1(y, rounded)["threshold"], TIE_DECIMALS)
 
 
 def threshold_rows(name: str, y, p, thresholds: dict[str, float]) -> list[dict]:
@@ -137,35 +157,40 @@ def threshold_rows(name: str, y, p, thresholds: dict[str, float]) -> list[dict]:
     the last digit between runs, and that must not move a row across a threshold.
     """
     p = np.round(np.asarray(p, dtype=float), TIE_DECIMALS)
-    return [{"model": name, "rule": rule, **threshold_dependent_metrics(y, p, threshold=round(float(t), TIE_DECIMALS))}
-            for rule, t in thresholds.items()]
+    rows = []
+    for rule, threshold in thresholds.items():
+        row = {"model": name, "rule": rule}
+        row.update(threshold_dependent_metrics(y, p, threshold=round(float(threshold), TIE_DECIMALS)))
+        rows.append(row)
+    return rows
+
+
+def _alert_table(selected: pd.DataFrame, year: str) -> pd.DataFrame:
+    rows = selected.groupby("model").agg(days=("date", "nunique"), positives=(TARGET, "sum"),
+                                         alerts=("weight", "sum"), hits=("expected_hits", "sum"))
+    rows["alerts_per_day"] = rows["alerts"] / rows["days"]
+    rows["missed"] = rows["positives"] - rows["hits"]
+    rows["recall"] = rows["hits"] / rows["positives"]
+    rows["precision"] = rows["hits"] / rows["alerts"]
+    rows = rows.join(alerts_per_day(selected).set_index("model")).reset_index()
+    rows["year"] = year
+    return rows
 
 
 def alert_results(selected: pd.DataFrame) -> pd.DataFrame:
     """Alerts, hits, recall and precision for each ranking, overall and per year."""
-    def table(part: pd.DataFrame, year: str) -> pd.DataFrame:
-        grouped = part.groupby("model")
-        rows = grouped.agg(days=("date", "nunique"), positives=(TARGET, "sum"),
-                           alerts=("weight", "sum"), hits=("expected_hits", "sum"))
-        rows["alerts_per_day"] = rows["alerts"] / rows["days"]
-        rows["missed"] = rows["positives"] - rows["hits"]
-        rows["recall"] = rows["hits"] / rows["positives"]
-        rows["precision"] = rows["hits"] / rows["alerts"]
-        return rows.join(alerts_per_day(part).set_index("model")).reset_index().assign(year=year)
-
-    years = selected["date"].dt.year
-    return pd.concat([table(selected, "all"), *(table(part, str(year)) for year, part in selected.groupby(years))],
-                     ignore_index=True)
+    tables = [_alert_table(selected, "all")]
+    for year, part in selected.groupby(selected["date"].dt.year):
+        tables.append(_alert_table(part, str(year)))
+    return pd.concat(tables, ignore_index=True)
 
 
 def topk_by_year(rankings: pd.DataFrame, k_values=(5, 10, 20)) -> pd.DataFrame:
     """Daily Precision/Recall@K for each ranking, overall and per year."""
-    overall = daily_prioritization(rankings, k_values).assign(year="all")
-    yearly = [
-        daily_prioritization(part, k_values).assign(year=str(year))
-        for year, part in rankings.groupby(rankings["date"].dt.year)
-    ]
-    return pd.concat([overall, *yearly], ignore_index=True)
+    tables = [daily_prioritization(rankings, k_values).assign(year="all")]
+    for year, part in rankings.groupby(rankings["date"].dt.year):
+        tables.append(daily_prioritization(part, k_values).assign(year=str(year)))
+    return pd.concat(tables, ignore_index=True)
 
 
 def plot_curves(y, scores: dict[str, np.ndarray], dest: Path, *, title: str, reference: str) -> Path:
@@ -176,25 +201,31 @@ def plot_curves(y, scores: dict[str, np.ndarray], dest: Path, *, title: str, ref
 
     y = np.asarray(y).astype(int)
     fig, (pr_ax, roc_ax) = plt.subplots(1, 2, figsize=(13, 5.6), constrained_layout=True)
-    colors = iter(CURVE_COLORS)
+    colors = list(CURVE_COLORS)
     top = 0.0
     for name, p in scores.items():
-        style = {"color": "#777777", "linestyle": "--"} if name == reference else {"color": next(colors)}
+        if name == reference:
+            color, line = LIST_COLOR, "--"
+        else:
+            color, line = colors.pop(0), "-"
         precision, recall, _ = precision_recall_curve(y, p)
         fpr, tpr, _ = roc_curve(y, p)
         # Precision at very low recall is one or two alerts, so it doesn't set the axis.
         top = max(top, float(precision[recall >= 0.05].max()))
-        pr_ax.step(recall, precision, where="post", linewidth=2, label=f"{name} (AP {average_precision_score(y, p):.3f})", **style)
-        roc_ax.plot(fpr, tpr, linewidth=2, label=f"{name} (AUC {roc_auc_score(y, p):.3f})", **style)
+        pr_ax.step(recall, precision, where="post", linewidth=2, color=color, linestyle=line,
+                   label=f"{name} (AP {average_precision_score(y, p):.3f})")
+        roc_ax.plot(fpr, tpr, linewidth=2, color=color, linestyle=line,
+                    label=f"{name} (AUC {roc_auc_score(y, p):.3f})")
     pr_ax.axhline(y.mean(), color="#bbbbbb", linestyle=":", linewidth=1, label=f"Random ({y.mean():.2%})")
     roc_ax.plot([0, 1], [0, 1], color="#bbbbbb", linestyle=":", linewidth=1, label="Random")
     pr_ax.set(xlabel="Recall", ylabel="Precision", xlim=(0, 1), ylim=(0, min(1.0, top * 1.1)), title="Precision-recall")
     roc_ax.set(xlabel="False positive rate", ylabel="True positive rate", xlim=(0, 1), ylim=(0, 1.01), title="ROC")
-    for ax, place in ((pr_ax, "upper right"), (roc_ax, "lower right")):
+    pr_ax.legend(fontsize=8, frameon=False, loc="upper right")
+    roc_ax.legend(fontsize=8, frameon=False, loc="lower right")
+    for ax in (pr_ax, roc_ax):
         ax.grid(color="#e8e8e8", linewidth=0.6)
         ax.set_axisbelow(True)
         ax.spines[["top", "right"]].set_visible(False)
-        ax.legend(fontsize=8, frameon=False, loc=place)
     fig.suptitle(title, fontsize=13)
     fig.savefig(dest, dpi=200)
     plt.close(fig)

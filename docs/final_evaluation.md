@@ -29,7 +29,7 @@ The script builds B10 again from the recipe in script 15 and works out the cutof
 
 ## How I checked it
 
-1. **Dry run.** It gives the same result as Section 4b: 11.57 alerts per day, 110 hits (71.0%), +7.3 against the historical list with the same alerts (−1.7 to +16.6). All 32,528 scores and alerts are the same as script 15's. The decision tree also matches the old validation result (AP 0.0116, 26 true positives), and the corrected Brier matches the audit (random forest 0.00475). Three dry runs in a row gave the same files.
+1. **Dry run.** It gives the same result as Section 4b: 11.57 alerts per day, 110 hits (71.0%), +7.3 against the historical list with the same alerts (−1.7 to +16.6). All 32,528 scores and alerts are the same as script 15's. The decision tree also matches the old validation result (AP 0.0116, 26 true positives), and the corrected Brier matches the audit (random forest 0.00475). Three dry runs in a row gave the same result tables.
 2. **Rehearsal of the test mode with fake data.** I replaced the 2023–2025 labels with random ones and the fire reports with shifted older ones. It ran to the end. The lock, the second-run rule and the uncommitted-file check all worked. Those numbers mean nothing and I didn't keep them.
 3. **Unit tests** for the cutoff check, the lock, the feature check and the flags.
 
