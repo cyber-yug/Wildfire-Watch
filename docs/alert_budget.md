@@ -80,6 +80,7 @@ With a small budget (5 per day), every flexible version gained a lot, about 13�
 - The 2018–2020 gains were chosen on those same years, so only the 2021–2022 numbers are a fair check.
 - 155 positives is small. None of the intervals rule out zero.
 - I only tried one form (multiplying the township rate by the day risk). Other forms might do better or worse.
+- It picks the highest scores after seeing the whole period, which we couldn't do day by day in real life. Gautam pointed this out. Section 4b of `docs/model_experiments.md` uses a fixed cutoff instead.
 - I didn't use the test years.
 
 ## Run it
