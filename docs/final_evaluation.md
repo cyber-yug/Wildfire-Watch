@@ -17,6 +17,8 @@ I have not run the test mode.
 
 The script builds B10 again from the recipe in script 15 and works out the cutoff again. If it isn't 0.007222, it stops. With `--saved-model` it uses a saved file instead, and stops if its scores are different. I tried it with the 2007–2020 version and it was refused.
 
+**`models/experiments/final_candidate_B10.joblib` is the 2007-2020 refit, so it is not the model we test.** It comes from `--freeze B10` in script 15, and the json next to it says the same years. The tested model is B10 fitted on 2007-2017.
+
 ## How the test years are protected
 
 - **The default is a dry run on 2021–2022**, using the same code.
@@ -48,7 +50,7 @@ The script builds B10 again from the recipe in script 15 and works out the cutof
 
 The early folds exaggerate this, because dropping three years out of six costs more than three out of fourteen. On 2021–2022 the two are close. But the 2007–2017 model with 10 per day is below the historical list there: −9 hits (−16 to −2). Section 4 says −5.5 for the refit.
 
-The fixed cutoff is our main result, so this doesn't change the plan. We should just decide on the version before the test. If it's the refit, only `model_years` in the script changes.
+The fixed cutoff is our main result, so this doesn't change the plan. We keep the 2007-2017 model. The cutoff was set on that model's scores for 2018-2020, which it had not seen, and the refit has no unseen years to set a cutoff of its own. We report the 10 per day comparison against the list as it comes out.
 
 **A historical list up to 2022 is the same list.** I was worried that a 2007–2020 list would be too old for 2023–2025. It isn't: the top 20 townships are the same with or without 2021–2022. I kept both in the output, but they only differ if we send more than 20 alerts per day.
 
