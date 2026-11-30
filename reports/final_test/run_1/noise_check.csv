@@ -1,0 +1,5 @@
+model,net_hits,ci_low,ci_high,share_below_zero,days_with_different_hits,reference
+B10 fixed cutoff,6.806853582554518,-1.7476635514018688,15.722741433021806,0.0626,24,"history 2007-2020, same alerts"
+B10 fixed cutoff,6.806853582554518,-1.7476635514018688,15.722741433021806,0.0626,24,"history 2007-2022, same alerts"
+B10 top 10 per day,-1.0,-8.0,6.0,0.545,10,"history 2007-2020, 10 per day"
+B10 top 10 per day,-1.0,-8.0,6.0,0.545,10,"history 2007-2022, 10 per day"
