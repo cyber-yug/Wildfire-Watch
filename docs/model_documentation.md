@@ -130,3 +130,7 @@ With those CSVs and the plotting code, anyone can recreate the figures.
 | `outputs/metrics/` | Independent/dependent metric CSVs and `validation_report.md` |
 | `outputs/tables/` | Copies of metric tables |
 | `outputs/predictions/` | Township-day predicted probabilities (no test file unless opted in) |
+| `outputs/tables/township_risk_ranking_{split}.csv` | Per model and township: mean score, risk rank and percentile, observed fire days |
+| `outputs/metrics/township_prioritization_{split}.csv` | Recall at top k townships, random expectation, Spearman rank correlation |
+| `outputs/metrics/daily_prioritization_{split}.csv` | Recall at top k with townships ranked within each prediction date |
+| `outputs/maps/{split}_risk_maps.png`, `{split}_risk_map.html`, `{split}_daily_risk_map.html` | Risk maps and daily slider map from `scripts/18_map_risk.py`, where `{split}` is `validation` or `test` (see `docs/geographic_visualization.md`) |
