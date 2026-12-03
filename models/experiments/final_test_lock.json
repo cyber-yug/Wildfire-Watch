@@ -1,0 +1,76 @@
+{
+  "runs": [
+    {
+      "mode": "test",
+      "model": "B10",
+      "frozen": {
+        "model": "B10",
+        "cutoff_fit_years": [
+          2007,
+          2017
+        ],
+        "cutoff_years": [
+          2018,
+          2020
+        ],
+        "per_day": 10,
+        "cutoff": 0.007222157351,
+        "model_years": [
+          2007,
+          2017
+        ]
+      },
+      "scored_years": [
+        2023,
+        2025
+      ],
+      "historical_lists": [
+        "history 2007-2020",
+        "history 2007-2022"
+      ],
+      "thresholds": {
+        "B10": {
+          "max F1 on 2021-2022": 0.13631987738,
+          "alert cutoff": 0.007222157351
+        },
+        "A01 original LR": {
+          "max F1 on 2021-2022": 0.684647310371
+        },
+        "Logistic regression": {
+          "max F1 on 2021-2022": 0.84101687006
+        },
+        "Decision tree": {
+          "max F1 on 2021-2022": 0.87169269386
+        },
+        "Random forest": {
+          "max F1 on 2021-2022": 0.431288774068
+        },
+        "Seasonal baseline": {
+          "max F1 on 2021-2022": 0.008630447085
+        }
+      },
+      "saved_model_sha256": null,
+      "refitted_from_recipe": true,
+      "rerun_reason": null,
+      "noise_check": "paired bootstrap over prediction dates, 5000 resamples, seed 0",
+      "commit": "64250f5b24310af8f3926407dd1cbf7b3ce3f740",
+      "packages": {
+        "pandas": "3.1.1",
+        "joblib": "1.6.0",
+        "sklearn": "1.9.1"
+      },
+      "sha256": {
+        "scripts/16_final_evaluation.py": "67609cb30ed2ec91f08c42b86da343fbb00856268f8a8609ac76765eccd962d6",
+        "scripts/15_model_experiments.py": "851706ec298c51df80c7fef6942ac6ec09f494592a524470817b13b27683499e",
+        "src/wildfirewatch/evaluation/final_evaluation.py": "decd0ed3714e204c89b47aec87ddd83211a5f6969570116f7eb5a3081d67735f",
+        "src/wildfirewatch/evaluation/ranking.py": "3ec2ac19b5fa67428fec0908763b78ae71efb9d733cbf12fb7c01eef7a6c6ebc",
+        "src/wildfirewatch/features/engineered_features.py": "d23e5171d7e70860554f5e1a02ec9fc5200672140eba15b4ab3f949ae774759c",
+        "models/trained/logistic_regression.joblib": "b1c68795f4320e8c8861f6983d2d73ae46a26da76c995eebabff6d02b7e7efe9",
+        "models/trained/decision_tree.joblib": "ca1132bcace3e97a19c7bebeb52248f50f8967e710165b30798c7e937a21ab25",
+        "models/trained/random_forest.joblib": "08c7250715a6fe6a035b29ed788b1f97e5617b7a014d2d0b77065216c551838e",
+        "models/trained/baseline.joblib": "6489f0985419eda69d32c3b81e9bfb19c72d6adc3a93fc8c3d9b31bf4ace0936"
+      },
+      "utc": "2026-11-30T22:46:13+00:00"
+    }
+  ]
+}
