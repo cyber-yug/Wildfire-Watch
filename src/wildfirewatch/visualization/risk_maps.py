@@ -1,9 +1,10 @@
-"""Validation-period township risk maps (static PNG and interactive HTML).
+"""Township risk maps for the validation or the locked test period (static PNG and interactive HTML).
 
 Input is the per-(model, township) table from
 ``wildfirewatch.evaluation.township_ranking.township_risk_summary``. Models are
-coloured by risk percentile within each model, because ``class_weight='balanced'``
-scores are not calibrated probabilities and their scale differs between models.
+coloured by risk percentile within each model, because the score scale differs
+between models: B10 and the historical list give probabilities, while the
+``class_weight='balanced'`` models give scores that are not calibrated.
 """
 
 from __future__ import annotations
@@ -22,8 +23,10 @@ from matplotlib.colors import Normalize
 from wildfirewatch.evaluation.township_ranking import (
     PREDICTED_LABEL_COLUMN,
     SCORE_COLUMN,
+    TEST_SPLIT,
+    VALIDATION_SPLIT,
     daily_recall_at_top_k,
-    select_validation_rows,
+    select_split_rows,
 )
 from wildfirewatch.models.input import modeling_target_name
 from wildfirewatch.utils.identifiers import pad_ats_trm
@@ -34,15 +37,23 @@ logger = get_logger(__name__)
 
 # The seasonal baseline scores by month only, so every township gets the same
 # value. It is left off the maps and kept in the prioritization metrics.
-MAP_MODELS = ("logistic_regression", "decision_tree", "random_forest")
+MAP_MODELS = ("b10", "historical_list", "random_forest", "logistic_regression", "decision_tree")
 MODEL_LABELS = {
+    "b10": "B10 (final model)",
+    "historical_list": "Historical list (2007–2020)",
     "baseline": "Seasonal baseline",
     "logistic_regression": "Logistic regression",
     "decision_tree": "Decision tree",
     "random_forest": "Random forest",
 }
+# What "predicted" means for each model on the daily map when its own rule is chosen.
+RULE_LABELS = {
+    "b10": "B10 alert cutoff (score at or above 0.00722, about 10 alerts a day)",
+}
+DEFAULT_RULE_LABEL = "maximum-F1 threshold chosen on 2021–2022"
+SPLIT_NAMES = {VALIDATION_SPLIT: "Validation", TEST_SPLIT: "Test"}
 OBSERVED_LABEL = "Observed fire days"
-DEFAULT_SHOWN_MODEL = "random_forest"
+DEFAULT_SHOWN_MODEL = "b10"
 RISK_COLORMAP = "YlOrRd"
 OBSERVED_COLORMAP = "Purples"
 WEB_MERCATOR = "EPSG:3857"
@@ -53,9 +64,15 @@ def _maps_dir() -> Path:
     return resolve_path(project_config()["paths"]["outputs"]) / "maps"
 
 
-def validation_period_label() -> str:
-    split = model_config()["split"]
-    return f"{int(split['train_end_year']) + 1}–{int(split['validation_end_year'])}"
+def period_label(split: str = VALIDATION_SPLIT) -> str:
+    years = model_config()["split"]
+    if split == TEST_SPLIT:
+        return f"{int(years['test_start_year'])}–{int(years['test_end_year'])}"
+    return f"{int(years['train_end_year']) + 1}–{int(years['validation_end_year'])}"
+
+
+def split_name(split: str) -> str:
+    return SPLIT_NAMES.get(split, split.capitalize())
 
 
 def model_label(model: str) -> str:
@@ -106,11 +123,12 @@ def _add_basemap(ax, crs) -> bool:
     return True
 
 
-def plot_validation_risk_maps(
+def plot_risk_maps(
     townships: gpd.GeoDataFrame,
     summary: pd.DataFrame,
     dest: Path | None = None,
     *,
+    split: str = VALIDATION_SPLIT,
     models: tuple[str, ...] = MAP_MODELS,
     basemap: bool = True,
     highlight_top_k: int = 10,
@@ -124,11 +142,11 @@ def plot_validation_risk_maps(
     observed = _join_geometry(townships, _observed_table(summary)).to_crs(crs)
 
     n_panels = 1 + len(chosen)
-    n_cols = 2
+    n_cols = 3 if n_panels > 4 else 2
     n_rows = math.ceil(n_panels / n_cols)
     fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 5.5 * n_rows), squeeze=False)
     flat_axes = list(axes.ravel())
-    period = validation_period_label()
+    period = period_label(split)
     use_basemap = basemap
 
     ax = flat_axes[0]
@@ -180,11 +198,11 @@ def plot_validation_risk_maps(
     )
     colorbar.outline.set_linewidth(0.5)
     fig.suptitle(
-        f"Validation-period township risk ({period}); outlined = top {highlight_top_k} per model",
+        f"{split_name(split)}-period township risk ({period}); outlined = top {highlight_top_k} per model",
         fontsize=12,
     )
 
-    dest = Path(dest) if dest is not None else _maps_dir() / "validation_risk_maps.png"
+    dest = Path(dest) if dest is not None else _maps_dir() / f"{split}_risk_maps.png"
     dest.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(dest, dpi=200, bbox_inches="tight")
     plt.close(fig)
@@ -211,10 +229,11 @@ def _base_map(polygons: gpd.GeoDataFrame):
     return fmap
 
 
-def build_validation_risk_map(
+def build_risk_map(
     townships: gpd.GeoDataFrame,
     summary: pd.DataFrame,
     *,
+    split: str = VALIDATION_SPLIT,
     models: tuple[str, ...] = MAP_MODELS,
     shown_model: str = DEFAULT_SHOWN_MODEL,
     simplify_tolerance: float = 0.002,
@@ -228,8 +247,8 @@ def build_validation_risk_map(
 
     chosen = _models_to_map(summary, models)
     if shown_model not in chosen:
-        shown_model = chosen[-1]
-    period = validation_period_label()
+        shown_model = chosen[0]
+    period = period_label(split)
 
     observed = _join_geometry(townships, _observed_table(summary))
     fmap = _base_map(observed)
@@ -268,7 +287,7 @@ def build_validation_risk_map(
                 aliases=[
                     "Township (TRM)",
                     "Model",
-                    "Mean score (not calibrated)",
+                    "Mean score",
                     "Risk rank",
                     "Risk percentile",
                     "Observed fire days",
@@ -301,15 +320,16 @@ def build_validation_risk_map(
     return fmap
 
 
-def write_validation_risk_map(
+def write_risk_map(
     townships: gpd.GeoDataFrame,
     summary: pd.DataFrame,
     dest: Path | None = None,
     **options,
 ) -> Path:
-    """Save the interactive map from ``build_validation_risk_map`` as HTML."""
-    fmap = build_validation_risk_map(townships, summary, **options)
-    dest = Path(dest) if dest is not None else _maps_dir() / "validation_risk_map.html"
+    """Save the interactive map from ``build_risk_map`` as HTML."""
+    fmap = build_risk_map(townships, summary, **options)
+    split = options.get("split", VALIDATION_SPLIT)
+    dest = Path(dest) if dest is not None else _maps_dir() / f"{split}_risk_map.html"
     dest.parent.mkdir(parents=True, exist_ok=True)
     fmap.save(str(dest))
     return dest
@@ -332,7 +352,7 @@ DAILY_COLORS = (
     "#bd0026",
     "#800026",
 )
-SCORE_DECIMALS = 5
+SCORE_DIGITS = 6
 # Confusion-matrix outcome colours: the first three categorical slots of the dataviz
 # reference palette (validated colour-vision safe for every pair on a choropleth)
 # plus a receding neutral for true negatives.
@@ -348,6 +368,8 @@ def daily_risk_payload(
     townships: gpd.GeoDataFrame,
     predictions: pd.DataFrame,
     *,
+    split: str = VALIDATION_SPLIT,
+    allow_test: bool = False,
     models: tuple[str, ...] = MAP_MODELS,
     study_trms: pd.Series | list[str] | None = None,
     top_k: int = DAILY_TOP_K,
@@ -355,7 +377,9 @@ def daily_risk_payload(
 ) -> dict:
     """Data for the daily slider map: polygons once, then each model's score per date and township."""
     target = modeling_target_name()
-    frame = select_validation_rows(predictions, study_trms=study_trms, target=target)
+    frame = select_split_rows(
+        predictions, split=split, allow_test=allow_test, study_trms=study_trms, target=target
+    )
     available = set(frame["model"].unique())
     chosen = [model for model in models if model in available]
     if not chosen:
@@ -380,11 +404,14 @@ def daily_risk_payload(
             raise ValueError("Models disagree on the observed labels; predictions must come from one dataset")
     fires = [[int(index) for index in np.flatnonzero(row == 1)] for row in labels]
 
-    recall = daily_recall_at_top_k(frame, (top_k,), target=target).set_index("model")
+    recall = daily_recall_at_top_k(
+        frame, (top_k,), split=split, allow_test=allow_test, target=target
+    ).set_index("model")
     model_payload = []
     for model in chosen:
         values = grid(model, SCORE_COLUMN).to_numpy(dtype=float)
-        scores = [[None if np.isnan(v) else round(float(v), SCORE_DECIMALS) for v in row] for row in values]
+        # Six significant digits keep B10's small probabilities (about 0.001-0.02) distinct.
+        scores = [[None if np.isnan(v) else float(f"{v:.{SCORE_DIGITS}g}") for v in row] for row in values]
         entry = {
             "key": model,
             "label": model_label(model),
@@ -392,22 +419,25 @@ def daily_risk_payload(
             "daily_recall": float(recall.loc[model, "daily_recall_at_k"]),
         }
         if PREDICTED_LABEL_COLUMN in frame.columns:
-            # One string per day, one character per township: "1" = at or above the
-            # validation-selected maximum-F1 threshold, "0" = below, "-" = no prediction.
             flags = grid(model, PREDICTED_LABEL_COLUMN).to_numpy(dtype=float)
-            entry["threshold_flags"] = [
-                "".join("-" if np.isnan(v) else str(int(v)) for v in row) for row in flags
-            ]
+            if not np.isnan(flags).all():
+                # One string per day, one character per township: "1" = the model's own
+                # decision rule predicts a fire, "0" = it does not, "-" = no prediction.
+                entry["rule_flags"] = [
+                    "".join("-" if np.isnan(v) else str(int(v)) for v in row) for row in flags
+                ]
+                entry["rule_label"] = RULE_LABELS.get(model, DEFAULT_RULE_LABEL)
         model_payload.append(entry)
     keys = [entry["key"] for entry in model_payload]
-    default_model = keys.index(DEFAULT_SHOWN_MODEL) if DEFAULT_SHOWN_MODEL in keys else len(keys) - 1
+    default_model = keys.index(DEFAULT_SHOWN_MODEL) if DEFAULT_SHOWN_MODEL in keys else 0
 
     shapes = polygons.to_crs(WGS84)
     shapes["geometry"] = shapes.geometry.simplify(simplify_tolerance, preserve_topology=True)
     shapes["i"] = range(len(shapes))
     shapes["TRM"] = shapes["TRM"].astype(str)
     return {
-        "period": validation_period_label(),
+        "period": period_label(split),
+        "split_name": split_name(split),
         "dates": [day.strftime("%Y-%m-%d") for day in dates],
         "next_dates": [(day + pd.Timedelta(days=1)).strftime("%Y-%m-%d") for day in dates],
         "trms": trms,
@@ -461,13 +491,13 @@ var OUTCOMES = {
   correctNoFire: { color: data.outcome_colors.correct_no_fire, name: "Correct no-fire (true negative)", detail: "no fire, not predicted" }
 };
 var OUTCOME_ORDER = ["hit", "miss", "falseAlarm", "correctNoFire"];
-var hasThreshold = data.models.every(function (m) { return Array.isArray(m.threshold_flags); });
+function hasRule(m) { return Array.isArray(data.models[m].rule_flags); }
 var fireSets = data.fires.map(function (list) { return new Set(list); });
 var fireDays = [];
 data.fires.forEach(function (list, d) { if (list.length) fireDays.push(d); });
 var state = {
   model: data.default_model, day: fireDays.length ? fireDays[0] : 0, timer: null, ranks: null,
-  view: "outcome", rule: "top"
+  view: "outcome", rule: hasRule(data.default_model) ? "rule" : "top"
 };
 var totalsCache = {};
 
@@ -506,15 +536,15 @@ function rankDay(m, d) {
   return out;
 }
 function isPredicted(rule, m, d, i, ranks) {
-  if (rule === "threshold") return data.models[m].threshold_flags[d].charAt(i) === "1";
+  if (rule === "rule") return data.models[m].rule_flags[d].charAt(i) === "1";
   return ranks[i].rank !== null && ranks[i].rank <= topK;
 }
 function outcomeOf(predicted, fire) {
   if (fire) return predicted ? "hit" : "miss";
   return predicted ? "falseAlarm" : "correctNoFire";
 }
-function ruleLabel(rule) {
-  return rule === "top" ? "top " + topK + " townships that day" : "validation max-F1 threshold";
+function ruleLabel(rule, m) {
+  return rule === "top" ? "top " + topK + " townships that day" : data.models[m].rule_label;
 }
 function periodTotals(m, rule) {
   var key = m + ":" + rule;
@@ -539,12 +569,12 @@ function tooltipHtml(i) {
   var fire = fireSets[state.day].has(i);
   var outcome = r.score === null ? null : outcomeOf(isPredicted(state.rule, state.model, state.day, i, state.ranks), fire);
   return "<b>Township " + data.trms[i] + "</b><br>" + data.models[state.model].label +
-    "<br>Score (not calibrated): " + (r.score === null ? "n/a" : r.score.toFixed(4)) +
+    "<br>Score: " + (r.score === null ? "n/a" : r.score.toPrecision(3)) +
     "<br>Rank that day: " + (r.rank === null ? "n/a" : r.rank + " of " + nTownships) +
     (r.ties ? " <span style='color:#666'>(same score as " + r.ties + " other townships; tie order is random)</span>" : "") +
     "<br>Fire reported next day: " + (fire ? "<b>yes</b>" : "no") +
     "<br>Outcome: <b>" + (outcome ? OUTCOMES[outcome].name : "n/a") + "</b>" +
-    "<br><span style='color:#666'>Predicted = " + ruleLabel(state.rule) + "</span>";
+    "<br><span style='color:#666'>Predicted = " + ruleLabel(state.rule, state.model) + "</span>";
 }
 
 var layer = L.geoJSON(data.geojson, {
@@ -559,7 +589,7 @@ panel.onAdd = function () {
   var div = L.DomUtil.create("div", "daily-risk-panel");
   var modelOptions = data.models.map(function (m, i) { return '<option value="' + i + '">' + m.label + "</option>"; }).join("");
   var ruleOptions = '<option value="top">Top ' + topK + " townships that day</option>" +
-    (hasThreshold ? '<option value="threshold">At or above validation max-F1 threshold</option>' : "");
+    '<option value="rule">The model\\'s own decision rule</option>';
   var swatches = colors.map(function (c) { return '<span style="background:' + c + '"></span>'; }).join("");
   var outcomeRows = OUTCOME_ORDER.map(function (key) {
     var o = OUTCOMES[key];
@@ -567,7 +597,7 @@ panel.onAdd = function () {
       "<span><b>" + o.name + "</b>: " + o.detail + "</span></div>";
   }).join("");
   div.innerHTML =
-    '<div class="drp-title">Daily next-day risk, validation ' + data.period + "</div>" +
+    '<div class="drp-title">Daily next-day risk, ' + data.split_name.toLowerCase() + " " + data.period + "</div>" +
     '<label class="drp-row"><span>Model</span><select id="drp-model">' + modelOptions + "</select></label>" +
     '<label class="drp-row"><span>View</span><select id="drp-view">' +
     '<option value="outcome">Prediction outcome (right or wrong)</option>' +
@@ -596,9 +626,16 @@ var modelSelect = document.getElementById("drp-model");
 var viewSelect = document.getElementById("drp-view");
 var ruleSelect = document.getElementById("drp-rule");
 var playButton = document.getElementById("drp-play");
+var ruleOption = ruleSelect.querySelector('option[value="rule"]');
+// The historical list is a ranking only, so it has no decision rule to choose.
+function syncRule() {
+  ruleOption.disabled = !hasRule(state.model);
+  if (ruleOption.disabled && state.rule === "rule") state.rule = "top";
+  ruleSelect.value = state.rule;
+}
 modelSelect.value = String(state.model);
 viewSelect.value = state.view;
-ruleSelect.value = state.rule;
+syncRule();
 
 function render() {
   var d = state.day, m = state.model;
@@ -630,9 +667,10 @@ function render() {
   var fireTotal = t.hit + t.miss;
   var predictedTotal = t.hit + t.falseAlarm;
   document.getElementById("drp-summary").innerHTML =
-    "Across " + data.period + " with this rule: caught " + t.hit + " of " + fireTotal +
-    " fire township-days (recall " + pct(t.hit, fireTotal) + "), precision " + pct(t.hit, predictedTotal) +
-    ", " + (predictedTotal / data.dates.length).toFixed(1) + " townships predicted per day on average" +
+    "Predicted = " + ruleLabel(state.rule, m) + ". Across " + data.period + ": caught " + t.hit + " of " +
+    fireTotal + " fire township-days (recall " + pct(t.hit, fireTotal) + "), precision " +
+    pct(t.hit, predictedTotal) + ", " + (predictedTotal / data.dates.length).toFixed(1) +
+    " townships predicted per day on average" +
     (state.rule === "top" ? ". Random top " + topK + " recall: " + (100 * data.random_recall).toFixed(1) + "%" : "");
   document.getElementById("drp-legend-outcome").style.display = state.view === "outcome" ? "block" : "none";
   document.getElementById("drp-legend-risk").style.display = state.view === "risk" ? "block" : "none";
@@ -642,7 +680,11 @@ function stop() {
   if (state.timer) { clearInterval(state.timer); state.timer = null; playButton.textContent = "Play"; }
 }
 slider.addEventListener("input", function () { stop(); goTo(parseInt(slider.value, 10)); });
-modelSelect.addEventListener("change", function () { state.model = parseInt(modelSelect.value, 10); render(); });
+modelSelect.addEventListener("change", function () {
+  state.model = parseInt(modelSelect.value, 10);
+  syncRule();
+  render();
+});
 viewSelect.addEventListener("change", function () { state.view = viewSelect.value; render(); });
 ruleSelect.addEventListener("change", function () { state.rule = ruleSelect.value; render(); });
 document.getElementById("drp-prev").addEventListener("click", function () { stop(); goTo(state.day - 1); });
@@ -702,20 +744,24 @@ def build_daily_risk_map(
     townships: gpd.GeoDataFrame,
     predictions: pd.DataFrame,
     *,
+    split: str = VALIDATION_SPLIT,
+    allow_test: bool = False,
     models: tuple[str, ...] = MAP_MODELS,
     study_trms: pd.Series | list[str] | None = None,
     top_k: int = DAILY_TOP_K,
     simplify_tolerance: float = 0.002,
 ):
-    """Interactive map with a date slider over the validation period.
+    """Interactive map with a date slider over the validation or the locked test period.
 
-    For each prediction date, townships are coloured by their risk percentile
-    within that day for the chosen model, and townships with a wildfire reported
-    the next day get a thick black outline. Returns the ``folium.Map``.
+    For each prediction date, townships are coloured by the prediction outcome or
+    their risk percentile within that day for the chosen model, and townships with
+    a wildfire reported the next day get a thick black outline. Returns the ``folium.Map``.
     """
     payload = daily_risk_payload(
         townships,
         predictions,
+        split=split,
+        allow_test=allow_test,
         models=models,
         study_trms=study_trms,
         top_k=top_k,
@@ -735,7 +781,8 @@ def write_daily_risk_map(
 ) -> Path:
     """Save the daily slider map from ``build_daily_risk_map`` as HTML."""
     fmap = build_daily_risk_map(townships, predictions, **options)
-    dest = Path(dest) if dest is not None else _maps_dir() / "validation_daily_risk_map.html"
+    split = options.get("split", VALIDATION_SPLIT)
+    dest = Path(dest) if dest is not None else _maps_dir() / f"{split}_daily_risk_map.html"
     dest.parent.mkdir(parents=True, exist_ok=True)
     fmap.save(str(dest))
     return dest

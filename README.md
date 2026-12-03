@@ -77,7 +77,7 @@ Wildfire-Watch/
 python -m pytest -q
 ```
 
-All tests should pass (188 at the time of submission, about 1–2 minutes).
+All tests should pass (212 at the time of submission, about 1–2 minutes).
 
 ### 4. Reproduce the main result
 
@@ -128,10 +128,13 @@ output. Notebooks in `notebooks/` show the same stages with figures and notes.
 | 15 | `15_model_experiments.py` | New features and models with time-based cross-validation; B10 comes from here | `outputs/experiments/` |
 | 16 | `16_final_evaluation.py` | Final evaluation of B10 and the original models | `outputs/final_evaluation/` |
 | 17 | `17_interpret_models.py` | What each model relies on (validation years only) | `outputs/interpretation/` |
+| 18 | `18_map_risk.py [--split test]` | Township risk maps, daily slider map and township ranking from script 16's scores | `outputs/maps/`, `outputs/metrics/`, `outputs/tables/` |
 
 Scripts 10–14 need `outputs/predictions/validation_predictions.csv`, which script
 09 writes. Do not use `09_evaluate_models.py --evaluate-test`: it has no lock.
-The final test is script 16.
+The final test is script 16. Script 18 maps the validation dry run of script 16
+by default; `--split test` maps the committed test run in `reports/final_test/run_1/`
+and scores nothing.
 
 ## Setup of the problem
 
@@ -176,6 +179,7 @@ outputs/            not in git; created when scripts run
 | `docs/model_experiments.md` | Feature groups, cross-validation, how B10 was chosen |
 | `docs/final_evaluation.md` | How the test was protected and run |
 | `docs/model_interpretation.md` | What the models rely on |
+| `docs/geographic_visualization.md` | Risk maps, daily slider map and township ranking |
 
 ## Data sources
 

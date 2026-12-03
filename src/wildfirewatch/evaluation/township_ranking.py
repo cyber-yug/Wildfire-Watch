@@ -1,12 +1,21 @@
-"""Township-level summaries of validation predictions for regional prioritization.
+"""Township-level summaries of predictions for regional prioritization.
 
-Scores come from ``outputs/predictions/validation_predictions.csv`` written by
-``compare_models``. That file holds train and validation rows; only validation
-rows are summarized here, and any test row is rejected.
+Two prediction sources are supported:
+
+- ``outputs/predictions/validation_predictions.csv`` from ``compare_models``
+  (script 09). It holds train and validation rows, one row per model.
+- ``predictions.parquet`` from the final evaluation (script 16): the validation
+  dry run in ``outputs/final_evaluation/validation/`` or the locked test run in
+  ``reports/final_test/run_1/``. It holds one column of scores per model.
+
+Both are read into one long table (one row per model, township and date). Test
+rows are only used when the caller asks for the test split explicitly, which is
+only done for the committed, locked test run.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -20,14 +29,35 @@ from wildfirewatch.utils.paths import project_config, resolve_path
 logger = get_logger(__name__)
 
 VALIDATION_SPLIT = "validation"
-RESERVED_SPLITS = frozenset({"test"})
+TEST_SPLIT = "test"
+SPLITS = (VALIDATION_SPLIT, TEST_SPLIT)
+RESERVED_SPLITS = frozenset({TEST_SPLIT})
 SCORE_COLUMN = "probability"
-PREDICTED_LABEL_COLUMN = "pred_validation_max_f1"
+# 1 when the model's own decision rule predicts a fire, 0 when it does not, NaN when
+# the model has no rule (the historical list is a ranking only).
+PREDICTED_LABEL_COLUMN = "predicted_positive"
+LEGACY_PREDICTED_LABEL_COLUMN = "pred_validation_max_f1"
 DEFAULT_TOP_K = (5, 10, 20)
 # Mean scores equal to this many decimal places count as ties. The seasonal
 # baseline gives every township the same mean, but summation order can change
 # the last floating-point digits.
 TIE_DECIMALS = 12
+
+# Score columns of the final-evaluation predictions file and the model keys used here.
+# "A01 original LR" and "history 2007-2022" are left out: A01 is the experiment copy of
+# the original logistic regression, and the 2007-2022 list has the same top 20 townships.
+FINAL_EVALUATION_MODELS = {
+    "B10": "b10",
+    "history 2007-2020": "historical_list",
+    "Logistic regression": "logistic_regression",
+    "Decision tree": "decision_tree",
+    "Random forest": "random_forest",
+    "Seasonal baseline": "baseline",
+}
+B10_ALERT_COLUMN = "b10_alert"
+MAX_F1_RULE = "max F1 on 2021-2022"
+FINAL_TEST_RUN = Path("reports/final_test/run_1")
+FINAL_TEST_LOCK = Path("models/experiments/final_test_lock.json")
 
 
 def default_predictions_path() -> Path:
@@ -35,8 +65,22 @@ def default_predictions_path() -> Path:
     return outputs / "predictions" / "validation_predictions.csv"
 
 
+def default_final_predictions_path(split: str = VALIDATION_SPLIT) -> Path:
+    """Script 16 output: the validation dry run, or the committed locked test run."""
+    _check_split(split)
+    if split == TEST_SPLIT:
+        return resolve_path(FINAL_TEST_RUN) / "predictions.parquet"
+    outputs = resolve_path(project_config()["paths"]["outputs"])
+    return outputs / "final_evaluation" / VALIDATION_SPLIT / "predictions.parquet"
+
+
+def _check_split(split: str) -> None:
+    if split not in SPLITS:
+        raise ValueError(f"Unknown split {split!r}; expected one of {list(SPLITS)}")
+
+
 def load_validation_predictions(path: Path | str | None = None) -> pd.DataFrame:
-    """Read township-day validation predictions with zero-padded TRM codes."""
+    """Read script 09 township-day validation predictions with zero-padded TRM codes."""
     source = Path(path) if path is not None else default_predictions_path()
     if not source.is_file():
         raise FileNotFoundError(
@@ -44,6 +88,74 @@ def load_validation_predictions(path: Path | str | None = None) -> pd.DataFrame:
         )
     frame = pd.read_csv(source, dtype={"TRM": "string"}, parse_dates=["date"])
     frame["TRM"] = pad_ats_trm(frame["TRM"])
+    if LEGACY_PREDICTED_LABEL_COLUMN in frame.columns and PREDICTED_LABEL_COLUMN not in frame.columns:
+        frame = frame.rename(columns={LEGACY_PREDICTED_LABEL_COLUMN: PREDICTED_LABEL_COLUMN})
+    return frame
+
+
+def load_final_evaluation_predictions(
+    path: Path | str | None = None,
+    *,
+    split: str = VALIDATION_SPLIT,
+) -> pd.DataFrame:
+    """Read script 16 scores as one row per (model, township, date).
+
+    ``predicted_positive`` comes from each model's own rule in the run's
+    ``manifest.json``: B10 alerts at the frozen cutoff (``b10_alert``), the other
+    models use the maximum-F1 threshold chosen on 2021-2022, and the historical
+    list has no rule. Reading the test split requires the final-test lock file,
+    so only the locked run is ever mapped.
+    """
+    _check_split(split)
+    source = Path(path) if path is not None else default_final_predictions_path(split)
+    if not source.is_file():
+        hint = (
+            "Run scripts/16_final_evaluation.py (dry run) first."
+            if split == VALIDATION_SPLIT
+            else "The locked test run is committed in reports/final_test/run_1/."
+        )
+        raise FileNotFoundError(f"Final-evaluation predictions not found: {source}. {hint}")
+    if split == TEST_SPLIT and not resolve_path(FINAL_TEST_LOCK).is_file():
+        raise ValueError(
+            f"No final-test lock ({FINAL_TEST_LOCK}); test predictions are only mapped after the locked run."
+        )
+
+    thresholds: dict = {}
+    manifest_path = source.with_name("manifest.json")
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("mode") != split:
+            raise ValueError(f"{manifest_path} is a {manifest.get('mode')!r} run, not {split!r}")
+        thresholds = manifest.get("thresholds", {})
+    else:
+        logger.warning("No manifest next to %s; only B10 alerts are available as a decision rule", source)
+
+    wide = pd.read_parquet(source)
+    target = modeling_target_name()
+    missing = sorted({"TRM", "date", target} - set(wide.columns))
+    if missing:
+        raise ValueError(f"{source} is missing columns: {missing}")
+    present = [column for column in FINAL_EVALUATION_MODELS if column in wide.columns]
+    if not present:
+        raise ValueError(f"{source} has none of the score columns {list(FINAL_EVALUATION_MODELS)}")
+
+    parts = []
+    for column in present:
+        part = wide[["TRM", "date", target]].copy()
+        part["model"] = FINAL_EVALUATION_MODELS[column]
+        part["split"] = split
+        part[SCORE_COLUMN] = wide[column].to_numpy(dtype=float)
+        rule = thresholds.get(column, {})
+        if column == "B10" and B10_ALERT_COLUMN in wide.columns:
+            part[PREDICTED_LABEL_COLUMN] = wide[B10_ALERT_COLUMN].to_numpy(dtype=float)
+        elif MAX_F1_RULE in rule:
+            part[PREDICTED_LABEL_COLUMN] = (wide[column] >= float(rule[MAX_F1_RULE])).to_numpy(dtype=float)
+        else:
+            part[PREDICTED_LABEL_COLUMN] = np.nan
+        parts.append(part)
+    frame = pd.concat(parts, ignore_index=True)
+    frame["TRM"] = pad_ats_trm(frame["TRM"].astype("string"))
+    frame["date"] = pd.to_datetime(frame["date"])
     return frame
 
 
@@ -52,31 +164,35 @@ def _reject_reserved_splits(predictions: pd.DataFrame) -> None:
     reserved = sorted(present & RESERVED_SPLITS)
     if reserved:
         raise ValueError(
-            f"Predictions include reserved split(s) {reserved}. Township risk maps use "
-            "validation rows only; the 2023-2025 test set stays untouched until the final model is chosen."
+            f"Predictions include reserved split(s) {reserved}. Test rows are only mapped from the "
+            "locked final test run, with split='test' and allow_test=True."
         )
 
 
-def select_validation_rows(
+def select_split_rows(
     predictions: pd.DataFrame,
     *,
+    split: str = VALIDATION_SPLIT,
+    allow_test: bool = False,
     study_trms: pd.Series | list[str] | None = None,
     target: str | None = None,
 ) -> pd.DataFrame:
-    """Validation rows only, with padded TRM codes, optionally limited to the study area.
+    """Rows of one split, with padded TRM codes, optionally limited to the study area.
 
-    Raises if any test row is present or if (model, TRM, date) rows repeat.
+    Test rows raise unless ``allow_test`` is set. Raises if (model, TRM, date) rows repeat.
     """
+    _check_split(split)
     target = target or modeling_target_name()
     required = {"TRM", "date", "model", "split", SCORE_COLUMN, target}
     missing = sorted(required - set(predictions.columns))
     if missing:
         raise ValueError(f"Predictions are missing columns: {missing}")
-    _reject_reserved_splits(predictions)
+    if not allow_test:
+        _reject_reserved_splits(predictions)
 
-    frame = predictions[predictions["split"].astype(str) == VALIDATION_SPLIT].copy()
+    frame = predictions[predictions["split"].astype(str) == split].copy()
     if frame.empty:
-        raise ValueError("Predictions contain no validation rows")
+        raise ValueError(f"Predictions contain no {split} rows")
     frame["TRM"] = pad_ats_trm(frame["TRM"])
 
     if study_trms is not None:
@@ -86,7 +202,7 @@ def select_validation_rows(
             logger.warning("Dropping %s townships outside the study area: %s", len(outside), outside[:10])
         frame = frame[frame["TRM"].isin(keep)]
         if frame.empty:
-            raise ValueError("No validation predictions fall inside the study area")
+            raise ValueError(f"No {split} predictions fall inside the study area")
 
     duplicated = frame.duplicated(subset=["model", "TRM", "date"])
     if duplicated.any():
@@ -98,28 +214,33 @@ def select_validation_rows(
 def township_risk_summary(
     predictions: pd.DataFrame,
     *,
+    split: str = VALIDATION_SPLIT,
+    allow_test: bool = False,
     study_trms: pd.Series | list[str] | None = None,
     target: str | None = None,
 ) -> pd.DataFrame:
-    """Aggregate validation predictions per (model, township).
+    """Aggregate one split's predictions per (model, township).
 
     Columns: ``n_days``, ``mean_score``, ``risk_rank`` (1 = highest mean score,
     ties share the lowest rank), ``risk_percentile`` (fraction of townships at
     or below this score, so the top township is 1.0), ``observed_fire_days``,
-    ``observed_rate``, ``observed_rank`` and ``predicted_positive_days`` (days at
-    or above the validation-selected maximum-F1 threshold).
+    ``observed_rate``, ``observed_rank`` and ``predicted_positive_days`` (days the
+    model's decision rule predicts a fire; empty for a model without a rule).
     """
     target = target or modeling_target_name()
-    frame = select_validation_rows(predictions, study_trms=study_trms, target=target)
+    frame = select_split_rows(
+        predictions, split=split, allow_test=allow_test, study_trms=study_trms, target=target
+    )
 
     aggregations = {
         "n_days": ("date", "size"),
         "mean_score": (SCORE_COLUMN, "mean"),
         "observed_fire_days": (target, "sum"),
     }
-    if PREDICTED_LABEL_COLUMN in frame.columns:
-        aggregations["predicted_positive_days"] = (PREDICTED_LABEL_COLUMN, "sum")
     summary = frame.groupby(["model", "TRM"], sort=True).agg(**aggregations).reset_index()
+    if PREDICTED_LABEL_COLUMN in frame.columns:
+        flags = frame.groupby(["model", "TRM"], sort=True)[PREDICTED_LABEL_COLUMN].sum(min_count=1)
+        summary["predicted_positive_days"] = flags.to_numpy()
     summary["observed_fire_days"] = summary["observed_fire_days"].astype(int)
     summary["observed_rate"] = summary["observed_fire_days"] / summary["n_days"]
 
@@ -142,7 +263,7 @@ def township_risk_summary(
         "observed_rank",
     ]
     if "predicted_positive_days" in summary.columns:
-        summary["predicted_positive_days"] = summary["predicted_positive_days"].astype(int)
+        summary["predicted_positive_days"] = summary["predicted_positive_days"].round().astype("Int64")
         columns.append("predicted_positive_days")
     return summary[columns].sort_values(["model", "risk_rank", "TRM"]).reset_index(drop=True)
 
@@ -173,17 +294,21 @@ def daily_recall_at_top_k(
     predictions: pd.DataFrame,
     k_values: tuple[int, ...] = (5, 10),
     *,
+    split: str = VALIDATION_SPLIT,
+    allow_test: bool = False,
     study_trms: pd.Series | list[str] | None = None,
     target: str | None = None,
 ) -> pd.DataFrame:
-    """Per model and k: share of validation fire township-days that were in that day's top k.
+    """Per model and k: share of fire township-days that were in that day's top k.
 
     Townships are ranked by score within each prediction date, which is how the
     model would be used to choose where to watch the next day. Ties at the
     cut-off share the remaining places, as in ``recall_at_top_k``.
     """
     target = target or modeling_target_name()
-    frame = select_validation_rows(predictions, study_trms=study_trms, target=target)
+    frame = select_split_rows(
+        predictions, split=split, allow_test=allow_test, study_trms=study_trms, target=target
+    )
     rows: list[dict] = []
     for model, part in frame.groupby("model", sort=True):
         total = int(part[target].sum())
@@ -226,7 +351,7 @@ def prioritization_metrics(
     """Per model and k: recall at top k townships, the random expectation and lift.
 
     ``spearman_rank_correlation`` compares each township's mean score with its
-    observed fire-day rate over the validation period.
+    observed fire-day rate over the period.
     """
     rows: list[dict] = []
     for model, part in summary.groupby("model", sort=True):

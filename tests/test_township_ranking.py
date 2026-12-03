@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 
 import pandas as pd
 import pytest
 
+from wildfirewatch.evaluation import township_ranking
 from wildfirewatch.evaluation.township_ranking import (
+    PREDICTED_LABEL_COLUMN,
     daily_recall_at_top_k,
+    load_final_evaluation_predictions,
     load_validation_predictions,
     prioritization_metrics,
     recall_at_top_k,
@@ -36,7 +41,7 @@ def toy_predictions() -> pd.DataFrame:
                         "split": "validation",
                         "probability": score,
                         "pred_fixed_0.50": int(score >= 0.5),
-                        "pred_validation_max_f1": int(score >= 0.4),
+                        PREDICTED_LABEL_COLUMN: int(score >= 0.4),
                     }
                 )
             # Train rows carry fires everywhere; they must not reach the summary.
@@ -50,10 +55,38 @@ def toy_predictions() -> pd.DataFrame:
                         "split": "train",
                         "probability": 0.99,
                         "pred_fixed_0.50": 1,
-                        "pred_validation_max_f1": 1,
+                        PREDICTED_LABEL_COLUMN: 1,
                     }
                 )
     return pd.DataFrame(rows)
+
+
+def toy_final_evaluation(tmp_path: Path, mode: str = "validation") -> Path:
+    """A two-township, two-day script 16 predictions file with its manifest."""
+    dates = pd.to_datetime(["2021-06-01", "2021-06-01", "2021-06-02", "2021-06-02"])
+    wide = pd.DataFrame(
+        {
+            "TRM": ["68104", "069104", "68104", "069104"],
+            "date": dates,
+            "reported_next_day": [1, 0, 0, 0],
+            "b10_alert": [1, 0, 0, 1],
+            "B10": [0.012, 0.001, 0.002, 0.009],
+            "A01 original LR": [0.5, 0.4, 0.3, 0.2],
+            "Random forest": [0.6, 0.2, 0.5, 0.3],
+            "history 2007-2020": [0.004, 0.001, 0.004, 0.001],
+        }
+    )
+    path = tmp_path / "predictions.parquet"
+    wide.to_parquet(path, index=False)
+    manifest = {
+        "mode": mode,
+        "thresholds": {
+            "B10": {"max F1 on 2021-2022": 0.13, "alert cutoff": 0.0072},
+            "Random forest": {"max F1 on 2021-2022": 0.43},
+        },
+    }
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return path
 
 
 def test_summary_uses_validation_rows_only():
@@ -71,6 +104,19 @@ def test_test_rows_are_rejected():
     test_rows = predictions.head(2).assign(split="test", date=pd.Timestamp("2023-06-01"))
     with pytest.raises(ValueError, match="reserved"):
         township_risk_summary(pd.concat([predictions, test_rows], ignore_index=True))
+
+
+def test_test_split_needs_explicit_opt_in():
+    predictions = toy_predictions()
+    test_rows = predictions[predictions["split"] == "validation"].assign(
+        split="test", date=lambda frame: frame["date"] + pd.DateOffset(years=2)
+    )
+    combined = pd.concat([predictions, test_rows], ignore_index=True)
+    with pytest.raises(ValueError, match="reserved"):
+        township_risk_summary(combined, split="test")
+    summary = township_risk_summary(combined, split="test", allow_test=True)
+    forest = summary[summary["model"] == "random_forest"].set_index("TRM")
+    assert forest["observed_fire_days"].to_dict() == VALIDATION_FIRE_DAYS
 
 
 def test_rank_one_is_highest_mean_score():
@@ -146,11 +192,45 @@ def test_daily_recall_rejects_test_rows():
         daily_recall_at_top_k(pd.concat([predictions, test_rows], ignore_index=True))
 
 
-def test_loader_restores_leading_zeros(tmp_path):
+def test_loader_restores_leading_zeros_and_renames_the_old_flag(tmp_path):
     path = tmp_path / "validation_predictions.csv"
-    frame = toy_predictions()
+    frame = toy_predictions().rename(columns={PREDICTED_LABEL_COLUMN: "pred_validation_max_f1"})
     frame["TRM"] = frame["TRM"].astype(int)
     frame.to_csv(path, index=False)
     loaded = load_validation_predictions(path)
     assert set(loaded["TRM"]) == set(TOWNSHIPS)
     assert pd.api.types.is_datetime64_any_dtype(loaded["date"])
+    assert PREDICTED_LABEL_COLUMN in loaded.columns
+
+
+def test_final_evaluation_loader_uses_each_model_rule(tmp_path):
+    loaded = load_final_evaluation_predictions(toy_final_evaluation(tmp_path), split="validation")
+    # A01 is the experiment copy of the original logistic regression and is left out.
+    assert sorted(loaded["model"].unique()) == ["b10", "historical_list", "random_forest"]
+    assert set(loaded["TRM"]) == {"068104", "069104"}
+    assert set(loaded["split"]) == {"validation"}
+    by_model = loaded.set_index(["model", "TRM", "date"])
+    # B10 uses its frozen alert flags, not its score against a threshold.
+    assert by_model.loc[("b10", "069104", pd.Timestamp("2021-06-02")), PREDICTED_LABEL_COLUMN] == 1
+    assert by_model.loc[("b10", "068104", pd.Timestamp("2021-06-01")), "probability"] == pytest.approx(0.012)
+    # Random forest uses the maximum-F1 threshold from the manifest (0.43).
+    forest = loaded[loaded["model"] == "random_forest"].sort_values(["date", "TRM"])
+    assert forest[PREDICTED_LABEL_COLUMN].tolist() == [1, 0, 1, 0]
+    # The historical list is a ranking only.
+    assert loaded.loc[loaded["model"] == "historical_list", PREDICTED_LABEL_COLUMN].isna().all()
+    summary = township_risk_summary(loaded)
+    history = summary[summary["model"] == "historical_list"]
+    assert history["predicted_positive_days"].isna().all()
+
+
+def test_final_evaluation_loader_checks_the_manifest_mode(tmp_path):
+    path = toy_final_evaluation(tmp_path, mode="test")
+    with pytest.raises(ValueError, match="'test' run, not 'validation'"):
+        load_final_evaluation_predictions(path, split="validation")
+
+
+def test_test_split_needs_the_final_test_lock(tmp_path, monkeypatch):
+    path = toy_final_evaluation(tmp_path, mode="test")
+    monkeypatch.setattr(township_ranking, "FINAL_TEST_LOCK", Path("models/experiments/no_such_lock.json"))
+    with pytest.raises(ValueError, match="lock"):
+        load_final_evaluation_predictions(path, split="test")
